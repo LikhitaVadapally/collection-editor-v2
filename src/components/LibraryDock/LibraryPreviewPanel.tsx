@@ -81,7 +81,7 @@ export const LibraryPreviewPanel: React.FC<LibraryPreviewPanelProps> = ({
             {skillTags.length > 0 && (
               <span className={styles.skillTags}>
                 {skillTags.map(t => (
-                  <span key={t.label} className={[styles.skillTag, t.matched ? styles.skillTagMatched : ''].filter(Boolean).join(' ')}>
+                  <span key={t.code} className={[styles.skillTag, t.matched ? styles.skillTagMatched : ''].filter(Boolean).join(' ')}>
                     {t.label}
                   </span>
                 ))}

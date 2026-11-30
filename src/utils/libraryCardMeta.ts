@@ -14,6 +14,8 @@ export function cardCaption(item: Pick<IContent, 'organisation' | 'primaryCatego
 }
 
 export interface ISkillTag {
+  /** The skill's code: unique per item (tags are de-duplicated by it), so it's the React key. */
+  code: string;
   /** Shown name: the framework term's name, or the stored value when it isn't a known term. */
   label: string;
   /** One of the course's own skills, highlighted and listed first. */
@@ -34,7 +36,7 @@ export function skillTags(raw: unknown, wanted: string[], terms: ITerm[] | undef
     const code = findSkillTerm(v, terms)?.code ?? v;
     if (seen.has(code)) continue;
     seen.add(code);
-    tags.push({ label: skillLabel(v, terms), matched: wantedCodes.has(code) });
+    tags.push({ code, label: skillLabel(v, terms), matched: wantedCodes.has(code) });
   }
   return [...tags.filter((t) => t.matched), ...tags.filter((t) => !t.matched)];
 }

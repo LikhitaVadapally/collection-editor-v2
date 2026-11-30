@@ -15,6 +15,8 @@ const competency: ICompetencyTagging = {
     { code: 'hand-hygiene', name: 'Hand hygiene' },
     { code: 'ppe-use', name: 'PPE use' },
   ],
+  // Loaded with the skills: both come from the same framework read.
+  skillField: 'skill',
 };
 
 // A curriculum (USF) skill field already on the form — writes to the same `skill` field.
@@ -47,6 +49,15 @@ describe('adaptCompetencyFields', () => {
     ]);
     // A legacy name tag is normalised to its code.
     expect(skill?.currentValue).toEqual(['hand-hygiene', 'ppe-use']);
+    expect(fields.filter(f => f.code === 'skill')).toHaveLength(1);
+  });
+
+  it('leaves the curriculum skill field alone while the picked framework is still loading', () => {
+    const loading: ICompetencyTagging = { ...competency, skills: [], skillField: undefined };
+    const fields = adaptCompetencyFields([name, usfSkill], loading, { competencyFramework: 'fw_health' }, {});
+    expect(find(fields, 'competencyFramework')?.currentValue).toBe('fw_health');
+    // No empty Skills box under a guessed code: the curriculum field is still the one shown.
+    expect(find(fields, 'skill')).toBe(usfSkill);
     expect(fields.filter(f => f.code === 'skill')).toHaveLength(1);
   });
 

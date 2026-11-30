@@ -88,7 +88,7 @@ export const LibraryCard: React.FC<LibraryCardProps> = ({
         {tags.length > 0 && (
           <span className={styles.skillTags}>
             {tags.slice(0, 3).map(t => (
-              <span key={t.label} className={[styles.skillTag, t.matched ? styles.skillTagMatched : ''].filter(Boolean).join(' ')}>
+              <span key={t.code} className={[styles.skillTag, t.matched ? styles.skillTagMatched : ''].filter(Boolean).join(' ')}>
                 {t.label}
               </span>
             ))}

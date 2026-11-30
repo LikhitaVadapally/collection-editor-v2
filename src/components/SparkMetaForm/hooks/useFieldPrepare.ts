@@ -2,7 +2,7 @@ import type { ICompetencyTagging, IFrameworkDetails, ITerm } from '../../../type
 import type { IEditorProfile } from '../../../types/profile';
 import { resolveSkillCategory } from '../../../hooks/useSkillCategory';
 import { toSkillCodes } from '../../../utils/skillTerms';
-import { COMPETENCY_FRAMEWORK_FIELD, SKILL_FIELD, TARGET_ROLE_FIELD } from '../../../utils/lpCompetency';
+import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD } from '../../../utils/lpCompetency';
 
 // Design labels for the LP root's consumption-policy field — the raw values
 // match the Viewer Service's tracking_policies enum (strict | adaptive |
@@ -343,9 +343,12 @@ export function adaptCompetencyFields(
   if (competency.frameworksLoaded && competency.frameworks.length === 0) return fields;
 
   const { field: frameworkField, selected } = skillFrameworkField(competency, meta, ctx, SKILLS_SECTION);
-  const skillCode = competency.skillField ?? SKILL_FIELD;
-  const rest = fields.filter(f => f.code !== COMPETENCY_FRAMEWORK_FIELD && (!selected || f.code !== skillCode));
-  if (!selected) return [...rest, frameworkField];
+  // The picked framework's skill field, known once it loads. Until then (or if the read fails) the
+  // form stays as it was: guessing `skill` would hide a curriculum field and show an empty Skills
+  // box under the wrong code.
+  const skillCode = competency.skillField;
+  const rest = fields.filter(f => f.code !== COMPETENCY_FRAMEWORK_FIELD && (!selected || !skillCode || f.code !== skillCode));
+  if (!selected || !skillCode) return [...rest, frameworkField];
 
   const labels = ctx.competencyLabels ?? DEFAULT_COMPETENCY_LABELS;
   const skillValue = toSkillCodes(meta[skillCode], competency.skills);

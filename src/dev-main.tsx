@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -22,7 +23,8 @@ const queryClient = new QueryClient({
 
 const MOCK_CONFIG: IEditorConfig = {
   context: {
-    authToken: '',
+    // Local dev only: put your own token in .env.local (gitignored). Never commit a real one.
+    authToken: import.meta.env.VITE_DEV_AUTH_TOKEN ?? '',
     userId: '8145b0f2-5042-4e5c-9fb6-a00b2abbae83',
     uid: '8145b0f2-5042-4e5c-9fb6-a00b2abbae83',
     sid: 'iYO2K6dOSdA0rwq7NeT1TDzS-dbqduvV',

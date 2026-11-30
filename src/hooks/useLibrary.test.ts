@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildLpLibraryFilters, resolveBrowseSkills, buildSearchFields, computeLibraryEmptyReason, buildCourseLibraryFilters, isCourseSkillMatch, courseLibraryHint, lpCompetencyScope, appendOtherPage, latestRequestGuard } from './useLibrary';
+import { buildLpLibraryFilters, resolveBrowseSkills, buildSearchFields, computeLibraryEmptyReason, buildCourseLibraryFilters, isCourseSkillMatch, otherHasMorePages, courseLibraryHint, lpCompetencyScope, appendOtherPage, latestRequestGuard } from './useLibrary';
 import type { IContent } from '../types/content';
 import { DEFAULT_SEARCH_FIELDS } from '../api/content';
 
@@ -165,6 +165,13 @@ describe('isCourseSkillMatch', () => {
     expect(isCourseSkillMatch({ competencyFramework: 'fe', skill: ['fe_sk_unit', 'fe_sk_e2e'] }, 'fe', 'skill', values)).toBe(false);
   });
 
+  // Regression: Knowlg's subsetOf never returns an untagged item in the main list (it needs at least
+  // one match), so treating it as a match would drop it from Other content too and hide it entirely.
+  it('is not a match when the content has no skills at all, so it stays in Other content', () => {
+    expect(isCourseSkillMatch({ competencyFramework: 'fe' }, 'fe', 'skill', values)).toBe(false);
+    expect(isCourseSkillMatch({ competencyFramework: 'fe', skill: [] }, 'fe', 'skill', values)).toBe(false);
+  });
+
   it('is not a match in another framework or with no framework', () => {
     expect(isCourseSkillMatch({ competencyFramework: 'other', skill: ['fe_sk_unit'] }, 'fe', 'skill', values)).toBe(false);
     expect(isCourseSkillMatch({ name: 'untagged' }, 'fe', 'skill', values)).toBe(false);
@@ -228,3 +235,13 @@ describe('latestRequestGuard', () => {
     expect(guard.isLatest(token)).toBe(false);
   });
 });
+
+describe('otherHasMorePages', () => {
+  // Regression: 50 results from the server, 20 of them matched (shown in the main list). After two
+  // pages of 20 the server has 10 more, though 40 is past the 30 "other" items.
+  it("keeps paging until the server's own total, not the total minus the matched items", () => {
+    expect(otherHasMorePages(40, 50)).toBe(true);
+    expect(otherHasMorePages(50, 50)).toBe(false);
+  });
+});
+

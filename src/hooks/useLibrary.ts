@@ -49,8 +49,19 @@ export function isCourseSkillMatch(
   if (item[COMPETENCY_FRAMEWORK_FIELD] !== frameworkId) return false;
   const raw = item[skillField];
   const tags = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+  // Knowlg's subsetOf needs at least one matching value (Math.max(1, own count)), so an item with
+  // no skills is never in the main list; it must stay in "Other content" or it shows nowhere.
+  if (tags.length === 0) return false;
   const allowed = new Set(matchValues);
   return tags.every((t) => allowed.has(String(t)));
+}
+
+/**
+ * Course profile: whether "Other content" has another page. Compare the server's offset with the
+ * server's own total; `otherTotal` has the main list's matches taken off, so it would stop early.
+ */
+export function otherHasMorePages(offset: number, rawTotal: number): boolean {
+  return offset < rawTotal;
 }
 
 /**
@@ -295,6 +306,9 @@ export function useLibrary() {
   // How far the server has paged, counted from what it returned: dropping an item already shown
   // must not shift the next page's offset.
   const [otherOffset, setOtherOffset] = useState(0);
+  // The server's own total for the unskilled browse, matches included: the bound for otherOffset.
+  // (otherTotal has the matches taken off, so it can't be compared with a raw offset.)
+  const [otherRawTotal, setOtherRawTotal] = useState(0);
   const [otherLoading, setOtherLoading] = useState(false);
   const otherBrowse = useRef<IOtherBrowse | null>(null);
   // A slow page of an older browse must not land in the current list.
@@ -309,6 +323,7 @@ export function useLibrary() {
     setOtherContent(NO_ITEMS);
     setOtherTotal(0);
     setOtherOffset(0);
+    setOtherRawTotal(0);
     setOtherLoading(false);
   };
 
@@ -332,6 +347,7 @@ export function useLibrary() {
       // The server's offset counts every result it returned, the dropped matches included.
       setOtherOffset(offset + content.length);
       setOtherTotal(Math.max(0, count - browse.matchedCount));
+      setOtherRawTotal(count);
     } catch (e) {
       console.error('[useLibrary] other content load error:', e);
     } finally {
@@ -432,7 +448,9 @@ export function useLibrary() {
               fields: buildSearchFields(editorProfile.competencyScoped, skillCategory?.code, course.skillField),
             };
             otherBrowse.current = browse;
-            await fetchOtherPage(browse, 0);
+            // Not awaited: the main list is ready now and shouldn't wait on "Other content", which
+            // has its own loading state and catches its own errors.
+            void fetchOtherPage(browse, 0);
           }
         }
 
@@ -577,7 +595,7 @@ export function useLibrary() {
     otherContent,
     otherTotal,
     otherLoading,
-    otherHasMore: otherOffset < otherTotal,
+    otherHasMore: otherHasMorePages(otherOffset, otherRawTotal),
     loadMoreOther,
     courseHint: courseLibraryHint(course),
   };

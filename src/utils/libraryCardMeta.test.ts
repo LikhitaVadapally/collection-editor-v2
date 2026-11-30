@@ -25,14 +25,14 @@ describe('courseSkillTags', () => {
   it("names an item's skills, the course's own first and marked (positive)", () => {
     const item = { competencyFramework: 'agro', skill: ['crop-survey', 'crop-rotation-planning'] };
     expect(courseSkillTags(item, course)).toEqual([
-      { label: 'Crop Rotation Planning', matched: true },
-      { label: 'Crop Survey', matched: false },
+      { code: 'crop-rotation-planning', label: 'Crop Rotation Planning', matched: true },
+      { code: 'crop-survey', label: 'Crop Survey', matched: false },
     ]);
   });
 
   it('treats a legacy name tag like its code and lists it once (positive)', () => {
     const item = { competencyFramework: 'agro', skill: ['Crop Rotation Planning', 'crop-rotation-planning'] };
-    expect(courseSkillTags(item, course)).toEqual([{ label: 'Crop Rotation Planning', matched: true }]);
+    expect(courseSkillTags(item, course)).toEqual([{ code: 'crop-rotation-planning', label: 'Crop Rotation Planning', matched: true }]);
   });
 
   it("shows nothing for another framework's item, or before the course has a framework (negative)", () => {
@@ -50,12 +50,22 @@ describe('skillTags', () => {
 
   it('lists the wanted skills first and marks them, matching a legacy name to its code', () => {
     expect(skillTags(['soil-sampling', 'Crop Survey'], ['crop-survey'], terms)).toEqual([
-      { label: 'Crop Survey', matched: true },
-      { label: 'Soil Sampling', matched: false },
+      { code: 'crop-survey', label: 'Crop Survey', matched: true },
+      { code: 'soil-sampling', label: 'Soil Sampling', matched: false },
     ]);
   });
 
   it('shows one chip per skill whether tagged by code or name', () => {
-    expect(skillTags(['crop-survey', 'Crop Survey'], [], terms)).toEqual([{ label: 'Crop Survey', matched: false }]);
+    expect(skillTags(['crop-survey', 'Crop Survey'], [], terms)).toEqual([{ code: 'crop-survey', label: 'Crop Survey', matched: false }]);
+  });
+
+  it('gives two skills that share a name distinct codes, so each chip has its own key', () => {
+    const twins = [
+      { identifier: 'a', code: 'web-forms', name: 'Forms' },
+      { identifier: 'b', code: 'paper-forms', name: 'Forms' },
+    ];
+    const tags = skillTags(['web-forms', 'paper-forms'], [], twins);
+    expect(tags.map((t) => t.label)).toEqual(['Forms', 'Forms']);
+    expect(new Set(tags.map((t) => t.code)).size).toBe(2);
   });
 });
