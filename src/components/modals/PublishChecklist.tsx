@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useEditorStore } from '../../store/editor.store';
 import { useTreeStore } from '../../store/tree.store';
 import { useSkillCategory } from '../../hooks/useSkillCategory';
+import { useLpCompetency } from '../../hooks/useLpCompetency';
 import { useSkillScope } from '../../hooks/useSkillScope';
 import { validateLearningPathStructure, revalidateAssessmentSlots, type LpValidationIssue } from '../../utils/lpStructure';
 import { Button } from '../shared/Button';
@@ -19,14 +20,27 @@ const LearningPathChecklist: React.FC<{ objectType: string; onConfirm: () => voi
   const treeCache = useTreeStore((s) => s.treeCache);
   const skillCategory = useSkillCategory();
   const { scope } = useSkillScope();
+  const { roleSkills } = useLpCompetency();
   const [asyncIssues, setAsyncIssues] = useState<LpValidationIssue[] | null>(null);
 
-  const structuralIssues = validateLearningPathStructure(root, skillCategory?.code, scope, treeCache);
+  const structuralIssues = validateLearningPathStructure(root, skillCategory?.code, scope, treeCache, skillCategory?.terms, roleSkills);
 
   useEffect(() => {
     let cancelled = false;
     setAsyncIssues(null);
-    revalidateAssessmentSlots(root).then((issues) => { if (!cancelled) setAsyncIssues(issues); });
+    revalidateAssessmentSlots(root)
+      .then((issues) => { if (!cancelled) setAsyncIssues(issues); })
+      .catch((e) => {
+        // Without this, a rejected fetch (network error, 4xx/5xx) leaves
+        // asyncIssues null forever — isChecking never clears, so the modal
+        // is stuck on "Verifying assessment courses…" with no way out
+        // besides closing it. Surface it as a blocking issue instead, same
+        // as any other unresolved slot problem, with a retry-worthy message.
+        console.error('[PublishChecklist] assessment-course re-check failed:', e);
+        if (!cancelled) {
+          setAsyncIssues([{ code: 'slotCourseCheckFailed', message: lbl.learningPath.assessmentCheckFailedToast }]);
+        }
+      });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
@@ -130,6 +144,16 @@ export const PublishChecklist: React.FC<PublishChecklistProps> = ({
               <p className={styles.sectionTitle}>
                 {lbl.publishChecklist.checklistInstructions}
               </p>
+              <label className={styles.checkRow}>
+                <input
+                  type="checkbox"
+                  checked={allConfirmed}
+                  onChange={(e) => setConfirmed(
+                    Object.fromEntries(checklistItems.map((c) => [c.code, e.target.checked])),
+                  )}
+                />
+                <span><strong>{lbl.publishChecklist.selectAllLabel}</strong></span>
+              </label>
               {checklistItems.map((item) => (
                 <label key={item.code} className={styles.checkRow}>
                   <input

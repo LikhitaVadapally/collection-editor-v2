@@ -10,6 +10,9 @@ import { useFrameworkOptions } from '../../hooks/useFrameworkOptions';
 import { useChannelData } from '../../hooks/useChannelData';
 import { useUserFullName } from '../../hooks/useUserFullName';
 import { useSkillCategory } from '../../hooks/useSkillCategory';
+import { useCompetencyFrameworks, useCompetencyRoles, useCompetencySkills } from '../../hooks/useCompetencyFrameworks';
+import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD, coursesOutsideRole } from '../../utils/lpCompetency';
+import { EVALUATION_COURSE_CATEGORY } from '../../utils/lpStructure';
 import { useLabels } from '../../hooks/useLabels';
 import { useFieldPrepare, SECTION_DISPLAY } from './hooks/useFieldPrepare';
 import type { IPrepareContext } from './hooks/useFieldPrepare';
@@ -39,6 +42,9 @@ interface SparkMetaFormProps {
   onFormValueChange: (data: unknown) => void;
   onFormStatusChange: (isValid: boolean, errorTabs: Array<'details' | 'audience' | 'licensing'>) => void;
 }
+
+const isEmptyValue = (v: unknown): boolean =>
+  v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
 
 export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   nodeMetadata, activeTab, isRoot, isFolder, editorMode,
@@ -77,7 +83,6 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
     categoryMeta?.frameworkMetadata?.orgFWType,
     config?.context?.channel as string | undefined,
   );
-  const frameworkDetails = { organisationFramework, targetFrameworks, orgFrameworks, channelAdditionalCategories: collectionAdditionalCategories };
 
   // selectedNodeId must be declared before it is used in effectiveMeta
   const selectedNodeId = useTreeStore(s => s.selectedNodeId);
@@ -88,6 +93,59 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   const treeCache = useTreeStore(s => s.treeCache);
   const cachedEdits = selectedNodeId ? (treeCache[selectedNodeId] ?? {}) : {};
   const effectiveMeta = { ...nodeMetadata, ...cachedEdits };
+
+  // Course root: skill framework + skills (adaptCompetencyFields). Learning Path root: skill
+  // framework + optional target role (adaptLpCompetencyFields).
+  const primaryCategory = (effectiveMeta.primaryCategory ?? config?.config?.primaryCategory) as string | undefined;
+  // Evaluation Courses are tagged too: a learning path filters its Prior/Outcome Assessment and
+  // Level Exam picks by skill framework and skills.
+  const isCourseRoot = isRoot && !isLearningPath
+    && (primaryCategory === 'Course' || primaryCategory === EVALUATION_COURSE_CATEGORY);
+  const isLpRoot = isRoot && isLearningPath;
+  const { frameworks: competencyFrameworks, isLoaded: competencyFrameworksLoaded } = useCompetencyFrameworks(
+    config?.context?.channel as string | undefined, isCourseRoot || isLpRoot,
+  );
+  const storedCompetencyFramework = typeof effectiveMeta.competencyFramework === 'string'
+    ? effectiveMeta.competencyFramework : undefined;
+  const competencyOptions = React.useMemo(
+    () => competencyFrameworks.map(f => ({ label: f.name, value: f.identifier })),
+    [competencyFrameworks],
+  );
+  const selectedCompetencyFramework = (isCourseRoot || isLpRoot) && storedCompetencyFramework
+    && competencyFrameworks.some(f => f.identifier === storedCompetencyFramework)
+    ? storedCompetencyFramework : undefined;
+  const { skills: competencySkills, skillField: competencySkillField } = useCompetencySkills(
+    isCourseRoot ? selectedCompetencyFramework : undefined,
+  );
+  // The field the current skill framework's tags live in, read when the framework is switched
+  // (the old framework's field is the one to clear).
+  const competencySkillFieldRef = useRef(competencySkillField);
+  competencySkillFieldRef.current = competencySkillField;
+  const { roles: competencyRoles } = useCompetencyRoles(isLpRoot ? selectedCompetencyFramework : undefined);
+  const roleOptions = React.useMemo(
+    () => competencyRoles.map(r => ({ label: r.name, value: r.id })),
+    [competencyRoles],
+  );
+  const storedTargetRoleRef = useRef(effectiveMeta.targetRole as string | undefined);
+  storedTargetRoleRef.current = effectiveMeta.targetRole as string | undefined;
+  const competencyRolesRef = useRef(competencyRoles);
+  competencyRolesRef.current = competencyRoles;
+  // The stored value at the moment a new one is picked (read by the watch below).
+  const storedCompetencyFrameworkRef = useRef(storedCompetencyFramework);
+  storedCompetencyFrameworkRef.current = storedCompetencyFramework;
+  const storedFrameworkRef = useRef(effectiveMeta.framework as string | undefined);
+  storedFrameworkRef.current = effectiveMeta.framework as string | undefined;
+  const frameworkDetails = {
+    organisationFramework, targetFrameworks, orgFrameworks,
+    channelAdditionalCategories: collectionAdditionalCategories,
+    ...(isCourseRoot || isLpRoot ? {
+      competency: {
+        frameworks: competencyOptions, frameworksLoaded: competencyFrameworksLoaded, skills: competencySkills,
+        skillField: competencySkillField,
+        ...(isLpRoot ? { roles: roleOptions } : {}),
+      },
+    } : {}),
+  };
 
   // Count the active node's direct children — feeds the maxQuestions range.
   const childCount = React.useMemo(() => {
@@ -118,6 +176,7 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
     contentAdditionalCategories,
     childCount,
     profile: editorProfile,
+    competencyLabels: lbl.sparkMetaForm,
   };
 
   // Use category-definition API fields if available, fall back to static config
@@ -144,6 +203,19 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   });
 
   useCascade(form, allFields);
+
+  // Putting a loaded value into the form after mount (late-arriving field, framework terms,
+  // async defaults) isn't an edit. The watch below writes it to the tree silently, so the
+  // editor doesn't show "Unsaved" (e.g. a stored ["English"] seeded into a single select).
+  const seedingRef = useRef(false);
+  const seedValue = (code: string, value: unknown) => {
+    seedingRef.current = true;
+    try {
+      form.setValue(code, value, { shouldDirty: false });
+    } finally {
+      seedingRef.current = false;
+    }
+  };
 
   // Keep refs pointing at the latest values so the watch callback (subscribed once
   // per form instance) never closes over stale data.
@@ -172,7 +244,20 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   const skillCategory = useSkillCategory();
   const skillCategoryCodeRef = useRef(skillCategory?.code);
   skillCategoryCodeRef.current = skillCategory?.code;
+  const skillTermsRef = useRef(skillCategory?.terms);
+  skillTermsRef.current = skillCategory?.terms;
   const REVIEW_MODES = ['review', 'read', 'sourcingreview', 'orgreview'];
+
+  const validateAndReport = () => {
+    form.trigger().then(() => {
+      const errors = form.formState.errors;
+      const fields = allFieldsRef.current;
+      const errorTabs = Array.from(new Set(
+        Object.keys(errors).map(code => fields.find(f => f.code === code)?.tab).filter(Boolean)
+      )) as Array<'details' | 'audience' | 'licensing'>;
+      onFormStatusChangeRef.current(Object.keys(errors).length === 0, errorTabs);
+    });
+  };
 
   // Report initial validity on mount — mirrors Angular's setTimeout(() => emitStatus(), 0).
   // This ensures the parent (SplitBuilderShell) knows the form is invalid from the start
@@ -187,21 +272,49 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
           .filter(f => f.currentValue !== undefined && f.currentValue !== null)
           .map(f => [f.code, f.currentValue])
       );
-      if (Object.keys(patch).length > 0) updateNode(nodeId, patch);
+      // Load-time normalization, not an edit: don't show "Unsaved".
+      if (Object.keys(patch).length > 0) updateNode(nodeId, patch, undefined, { silent: true });
     }
 
     // RHF doesn't trigger validation on mount with defaultValues; run it manually so
     // formState.errors is populated before we read it.
-    form.trigger().then(() => {
-      const errors = form.formState.errors;
-      const fields = allFieldsRef.current;
-      const errorTabs = Array.from(new Set(
-        Object.keys(errors).map(code => fields.find(f => f.code === code)?.tab).filter(Boolean)
-      )) as Array<'details' | 'audience' | 'licensing'>;
-      onFormStatusChangeRef.current(Object.keys(errors).length === 0, errorTabs);
-    });
+    validateAndReport();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // once per form instance (form re-mounts per node via key={selectedNodeId})
+
+  // The field set changes after mount as the framework loads, but RHF captured defaultValues once.
+  // - A field that leaves the set stops rendering, yet RHF keeps its registration, so its
+  //   "required" rule and error stay and keep Save disabled with nothing on screen to fix (Subjects
+  //   on every USF course: it renders with the default K-12 fields before USF loads). Unregister it.
+  // - A field that joins the set has no default, so its stored value shows empty (a learning
+  //   path's Curriculum, Board, Medium and Grade after reload). Seed it, parents before children
+  //   (the field list is in cascade order).
+  const fieldCodesKey = allFields.map(f => f.code).join('|');
+  const prevFieldCodesRef = useRef<string[]>(allFields.map(f => f.code));
+  useEffect(() => {
+    const fields = allFieldsRef.current;
+    const current = new Set(fields.map(f => f.code));
+    const prev = new Set(prevFieldCodesRef.current);
+    const removed = prevFieldCodesRef.current.filter(code => !current.has(code));
+    const added = fields.filter(f => !prev.has(f.code));
+    prevFieldCodesRef.current = Array.from(current);
+    if (removed.length) {
+      // RHF reports the unregister to watch(); it's a field-set change, not an author's edit.
+      seedingRef.current = true;
+      try {
+        form.unregister(removed, { keepValue: true, keepDefaultValue: true });
+      } finally {
+        seedingRef.current = false;
+      }
+    }
+    for (const f of added) {
+      const stored = f.currentValue;
+      if (isEmptyValue(stored) || !isEmptyValue(form.getValues(f.code))) continue;
+      seedValue(f.code, stored);
+    }
+    if (removed.length || added.length) validateAndReport();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldCodesKey]);
 
   // Subscribe once per form instance (key={selectedNodeId} gives a fresh form per node).
   // Write only the specific field that changed — avoids the RHF timing issue where
@@ -239,7 +352,10 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
           // LP: courses tagged under another curriculum carry skills the new
           // scope can't read — drop them (incl. an emptied pre/post slot) and
           // tell the author what happened.
-          if (isLearningPath) {
+          // A path scoped by a skill framework doesn't scope courses by Curriculum, so a
+          // Curriculum change removes nothing.
+          // Seeding the stored Curriculum after load isn't a change: only a different value prunes.
+          if (isLearningPath && !storedCompetencyFrameworkRef.current && value !== storedFrameworkRef.current) {
             const removed = useTreeStore.getState().pruneCoursesByFramework(value);
             if (removed > 0) {
               toast(
@@ -247,7 +363,7 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
                 { icon: <Info size={16} />, duration: 5000 },
               );
             }
-            // A Level's selected skills are term names from the framework
+            // A Level's selected skills are term codes from the framework
             // being left behind — meaningless (or worse, coincidentally
             // colliding with an unrelated term) under the new one, so they
             // must not linger as orphaned metadata a later switch back
@@ -261,11 +377,61 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
             }
           }
         }
+        // LP: a new skill framework invalidates the target role (a role belongs to one framework).
+        // Level skills need no clearing: they are worked out from the courses under the new field.
+        let clearRole = false;
+        // Skills are codes of the skill framework being left behind — meaningless
+        // under another one, so clear them with the switch.
+        let clearedSkillField: string | undefined;
+        if (changedField === 'competencyFramework' && isRoot && isLearningPath
+          && value !== storedCompetencyFrameworkRef.current) {
+          clearRole = !!form.getValues('targetRole');
+          if (clearRole) form.setValue('targetRole', '', { shouldDirty: true });
+          // The path's own "Skills covered" lives under the old framework's skill field; the new
+          // framework may use another field, so it would otherwise stay behind, stale.
+          const oldField = skillCategoryCodeRef.current;
+          const rootNow = useTreeStore.getState().treeData[0];
+          const rootSkills = oldField && rootNow
+            ? (useTreeStore.getState().treeCache[rootNow.id]?.[oldField] ?? rootNow.metadata?.[oldField])
+            : undefined;
+          if (oldField && (Array.isArray(rootSkills) ? rootSkills.length > 0 : !!rootSkills)) clearedSkillField = oldField;
+          if (clearRole || clearedSkillField) {
+            toast(lbl.learningPath.skillFrameworkChangedToast, { icon: <Info size={16} />, duration: 5000 });
+          }
+        }
+        // LP: changing the target role keeps every linked course; the ones teaching anything
+        // outside the new role are flagged (LevelCourseItem), and the author is told how many.
+        if (changedField === 'targetRole' && isRoot && isLearningPath && typeof value === 'string' && value
+          && value !== storedTargetRoleRef.current) {
+          const role = competencyRolesRef.current.find(r => r.id === value);
+          const flagged = role ? coursesOutsideRole(useTreeStore.getState().treeData[0], role.skills, skillCategoryCodeRef.current, skillTermsRef.current).length : 0;
+          if (flagged > 0) {
+            toast(
+              lbl.learningPath.roleChangedCoursesFlaggedToast.replace('{count}', String(flagged)),
+              { icon: <Info size={16} />, duration: 6000 },
+            );
+          }
+        }
+        if (changedField === 'competencyFramework' && isRoot && !isLearningPath && value !== storedCompetencyFrameworkRef.current) {
+          const oldField = competencySkillFieldRef.current;
+          const skills = oldField ? form.getValues(oldField) : undefined;
+          if (oldField && (Array.isArray(skills) ? skills.length > 0 : !!skills)) {
+            clearedSkillField = oldField;
+            form.setValue(oldField, [], { shouldDirty: true });
+          }
+        }
         // transformFieldPatch omits UI-only keys (allowECM/setPeriod → null) and
         // maps levels→outcomeDeclaration, instances→{label}.
-        const patch = transformFieldPatch(changedField, value);
+        const fieldPatch = transformFieldPatch(changedField, value);
+        const patch = fieldPatch && (clearedSkillField || clearRole)
+          ? {
+            ...fieldPatch,
+            ...(clearedSkillField ? { [clearedSkillField]: [] } : {}),
+            ...(clearRole ? { targetRole: '' } : {}),
+          }
+          : fieldPatch;
         if (patch) {
-          updateNode(nodeId, patch);
+          updateNode(nodeId, patch, undefined, seedingRef.current ? { silent: true } : undefined);
           onFormValueChangeRef.current(patch);
         }
       } else if (!changedField) {
@@ -279,7 +445,7 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
           nodeTitle: nodeTitleRef.current,
         });
         if (Object.keys(patch).length > 0) {
-          updateNode(nodeId, patch);
+          updateNode(nodeId, patch, undefined, seedingRef.current ? { silent: true } : undefined);
           onFormValueChangeRef.current(patch);
         }
       }
@@ -304,11 +470,37 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
       if (!field || field.currentValue === undefined || field.currentValue === null || field.currentValue === '') continue;
       const formValue = form.getValues(code);
       if (formValue === undefined || formValue === null || formValue === '') {
-        form.setValue(code, field.currentValue, { shouldDirty: false });
+        seedValue(code, field.currentValue);
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchedUserFullName, channelName, form]);
+
+  // Framework terms can resolve after mount (RHF captures defaultValues once),
+  // so re-seed the skill field with its code-normalised value — legacy name
+  // tags then show as selected and are re-saved as codes.
+  const skillField = allFields.find(f => f.isSkillField && f.editable !== false);
+  const skillFieldValueKey = JSON.stringify(skillField?.currentValue ?? null);
+  useEffect(() => {
+    if (!skillField) return;
+    if (JSON.stringify(form.getValues(skillField.code) ?? null) !== skillFieldValueKey) {
+      seedValue(skillField.code, skillField.currentValue);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skillField?.code, skillFieldValueKey, form]);
+
+  // Same for the skill framework and target role: the channel's competency frameworks and roles
+  // load after mount, and only then can a stored value be shown as selected.
+  const seededSelects = [COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD]
+    .map(code => [code, allFields.find(f => f.code === code)?.currentValue as string | undefined] as const);
+  const seededSelectsKey = JSON.stringify(seededSelects);
+  useEffect(() => {
+    for (const [code, value] of seededSelects) {
+      if (value && form.getValues(code) !== value) seedValue(code, value);
+    }
+  // Keyed on the values themselves; the array is rebuilt every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seededSelectsKey, form]);
 
   // Per-field editability is computed in useFieldPrepare (computeEditable):
   // outside review modes a field is editable unless the API says otherwise;

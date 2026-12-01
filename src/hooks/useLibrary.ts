@@ -1,34 +1,120 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLibraryStore } from '../store/library.store';
 import { useEditorStore } from '../store/editor.store';
 import { useTreeStore } from '../store/tree.store';
 import { useUiStore } from '../store/ui.store';
 import { useSkillCategory } from './useSkillCategory';
-import { getExplicitCurriculum, isAssessmentLevel } from '../utils/lpStructure';
+import { useLpCompetency } from './useLpCompetency';
+import { useCourseCompetency } from './useCourseCompetency';
+import { useSkillScope, type ISkillScope } from './useSkillScope';
+import { COMPETENCY_FRAMEWORK_FIELD } from '../utils/lpCompetency';
+import { EVALUATION_COURSE_CATEGORY, getExplicitCurriculum } from '../utils/lpStructure';
 import { compositeSearch, DEFAULT_SEARCH_FIELDS } from '../api/content';
-import { LIBRARY_PRIMARY_CATEGORIES } from '../types/content';
+import { skillFilterValues } from '../utils/skillTerms';
+import { LIBRARY_PRIMARY_CATEGORIES, type IContent } from '../types/content';
 import type { LibraryFilters } from '../components/LibraryDock/LibraryFilterPanel';
+import type { ITerm } from '../types/framework';
 
 /**
- * LP profile library filters: search is strictly constrained to Courses.
- * Filling the pre/post assessment slot has no competency constraint (the
- * prior assessment *defines* the skill scope, so it can't be filtered by
- * it). Browsing a Level otherwise shows every Course by default, narrowed
- * to the selected skills once the author has picked any.
+ * Course profile, "Teaches this course's skills" section: content in the course's own skill
+ * framework whose skills ALL lie within the course's (Knowlg's `subsetOf`, as for a Learning Path
+ * Level). Content that also teaches a skill outside the course would carry that skill into it
+ * unasked, so it isn't offered. Skill codes only mean something inside their own framework, hence
+ * the framework filter. Names ride along with codes so content tagged with legacy names matches too.
+ */
+export function buildCourseLibraryFilters(
+  frameworkId: string,
+  skillField: string,
+  skills: string[],
+  terms: ITerm[] | undefined,
+): Record<string, unknown> {
+  return {
+    [COMPETENCY_FRAMEWORK_FIELD]: [frameworkId],
+    [skillField]: { subsetOf: skillFilterValues(skills, terms) },
+  };
+}
+
+/**
+ * Course profile: whether a search result is one the "Teaches this course's skills" section holds
+ * (the client-side twin of buildCourseLibraryFilters). "Other content" runs the same browse without
+ * the skill filter and drops these, so it shows everything else, content that also teaches other
+ * skills included. Knowlg has no "not subsetOf", hence the filtering here rather than in the search.
+ */
+export function isCourseSkillMatch(
+  item: Record<string, unknown>,
+  frameworkId: string,
+  skillField: string,
+  matchValues: string[],
+): boolean {
+  if (item[COMPETENCY_FRAMEWORK_FIELD] !== frameworkId) return false;
+  const raw = item[skillField];
+  const tags = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+  // Knowlg's subsetOf needs at least one matching value (Math.max(1, own count)), so an item with
+  // no skills is never in the main list; it must stay in "Other content" or it shows nowhere.
+  if (tags.length === 0) return false;
+  const allowed = new Set(matchValues);
+  return tags.every((t) => allowed.has(String(t)));
+}
+
+/**
+ * Course profile: whether "Other content" has another page. Compare the server's offset with the
+ * server's own total; `otherTotal` has the main list's matches taken off, so it would stop early.
+ */
+export function otherHasMorePages(offset: number, rawTotal: number): boolean {
+  return offset < rawTotal;
+}
+
+/**
+ * Course profile: the hint above the Library. A Course with no skill framework or no skills yet
+ * gets a nudge to pick them, since that's what sorts the matching content first.
+ */
+export function courseLibraryHint(course: { isCourse: boolean; ready: boolean }): 'pickSkills' | null {
+  return course.isCourse && !course.ready ? 'pickSkills' : null;
+}
+
+/**
+ * LP profile library filters: search is strictly constrained to Courses, or
+ * to Evaluation Course specifically while picking the Prior/Outcome slot or
+ * a Level Exam course (isPickingEvaluationCourse) — a course can only ever
+ * fill those roles by being authored under that category (see
+ * isEvaluationCourse). Without a target role, filling the pre/post assessment
+ * slot has no skill constraint (the prior assessment *defines* the skill
+ * scope, so it can't be filtered by it); with one, it must test the role's
+ * skills. Any other pick, a Level Exam course included, is narrowed to the
+ * path's skill scope (`browseSkillValues`) once there is one.
+ *
+ * `browseSkillValues` and `competency.roleSkillValues` are search values:
+ * term codes plus their names, so courses tagged with legacy names match.
  */
 export function buildLpLibraryFilters(
   activeAssessmentSlot: 'pre' | 'post' | null,
-  selectedSkills: string[],
+  isPickingEvaluationCourse: boolean,
+  browseSkillValues: string[],
   skillCategoryCode: string | undefined,
   frameworkId?: string,
+  competency?: { frameworkId: string; roleSkillValues: string[] },
 ): Record<string, unknown> {
-  const filters: Record<string, unknown> = { primaryCategory: ['Course'] };
-  // Courses must belong to the LP root's selected curriculum (framework) —
-  // a course tagged under another framework carries skills the path's scope
-  // can't read.
-  if (frameworkId) filters['framework'] = [frameworkId];
-  if (!activeAssessmentSlot && selectedSkills.length && skillCategoryCode) {
-    filters[skillCategoryCode] = selectedSkills;
+  const filters: Record<string, unknown> = {
+    primaryCategory: [isPickingEvaluationCourse ? EVALUATION_COURSE_CATEGORY : 'Course'],
+  };
+  if (competency) {
+    // Skill codes only mean something inside their own competency framework.
+    filters[COMPETENCY_FRAMEWORK_FIELD] = [competency.frameworkId];
+    // The Prior/Outcome Assessment must test the target role's skills.
+    if (activeAssessmentSlot && competency.roleSkillValues.length && skillCategoryCode) {
+      filters[skillCategoryCode] = competency.roleSkillValues;
+      return filters;
+    }
+  } else if (frameworkId) {
+    // Courses must belong to the LP root's selected curriculum (framework) —
+    // a course tagged under another framework carries skills the path's scope
+    // can't read.
+    filters['framework'] = [frameworkId];
+  }
+  if (!activeAssessmentSlot && browseSkillValues.length && skillCategoryCode) {
+    // Only courses whose skills ALL lie within the scope (Knowlg's subsetOf): a course that also
+    // teaches a skill outside it would carry that skill into the path unasked.
+    filters[skillCategoryCode] = { subsetOf: browseSkillValues };
   }
   return filters;
 }
@@ -44,49 +130,118 @@ export function buildLpLibraryFilters(
 export function buildSearchFields(
   competencyScoped: boolean,
   skillCategoryCode: string | undefined,
+  courseSkillField?: string,
 ): string[] | undefined {
+  // A Course with a skill framework: each item's framework and skill tags ride along so its card
+  // can show the skills it teaches.
+  if (!competencyScoped && courseSkillField) return [...DEFAULT_SEARCH_FIELDS, courseSkillField, COMPETENCY_FRAMEWORK_FIELD];
   if (!competencyScoped || !skillCategoryCode) return undefined;
   // 'framework' rides along so a linked course knows which taxonomy its
   // skill tags live under (useSkillCategory resolves via the prior course's
   // framework, which may differ from the LP's own).
-  return [...DEFAULT_SEARCH_FIELDS, skillCategoryCode, 'framework'];
+  return [...DEFAULT_SEARCH_FIELDS, skillCategoryCode, 'framework', COMPETENCY_FRAMEWORK_FIELD];
 }
 
 /**
  * Why the Library is (or would be) empty for the LP profile, so the dock can
  * show a guiding message instead of the generic "no results" empty state —
- * mandatory per learning_path_plan.md §3 item 3: with no Curriculum chosen
- * there's no framework to scope search by, and with no skills selected on a
- * content Level there's nothing to filter by, so browsing must show nothing
- * rather than every course. Doesn't apply to Collection, root, an assessment
- * Level, or while filling the Prior/Outcome Assessment slot (that course
- * *defines* the skill scope, so it can't be filtered by it).
+ * mandatory per learning_path_plan.md §3 item 3: with neither a Curriculum nor
+ * a skill framework chosen there's no framework to scope search by, so
+ * browsing must show nothing rather than every course. Doesn't apply to
+ * Collection, or while picking an Evaluation Course for the Prior/Outcome
+ * Assessment slot or a Level Exam — that course *defines* the skill scope
+ * (and isn't required to belong to any particular Curriculum), so the gate
+ * doesn't apply while filling it. isPickingEvaluationCourse mirrors
+ * useLibrary's own activeAssessmentSlot-or-activeLevelExamTarget check.
  */
 export function computeLibraryEmptyReason(
   competencyScoped: boolean,
   frameworkId: string | undefined,
-  isLpLevel: boolean,
-  activeAssessmentSlot: 'pre' | 'post' | null,
-  selectedSkills: string[],
-): 'noCurriculum' | 'noSkills' | null {
+  isPickingEvaluationCourse = false,
+): 'noCurriculum' | null {
   if (!competencyScoped) return null;
+  if (isPickingEvaluationCourse) return null;
   if (!frameworkId) return 'noCurriculum';
-  if (isLpLevel && !activeAssessmentSlot && selectedSkills.length === 0) return 'noSkills';
   return null;
 }
 
+/**
+ * Skills the LP Library browses for: the path's skill scope (useSkillScope) — the target role's
+ * skills, else the Prior Assessment's. A Level's skills are worked out from its courses, so they
+ * never narrow the Library. With no role and no Prior Assessment nothing narrows it (`manual`).
+ */
+export function resolveBrowseSkills(scope: ISkillScope): string[] {
+  return scope.source === 'manual' ? [] : scope.scope;
+}
+
+/**
+ * LP profile: the competency scope of the search, with the role's skills as search values (codes
+ * and names) so courses tagged with legacy names match. None without a usable skill framework.
+ */
+export function lpCompetencyScope(
+  frameworkId: string | undefined,
+  roleSkills: string[],
+  terms: ITerm[] | undefined,
+): { frameworkId: string; roleSkillValues: string[] } | undefined {
+  return frameworkId ? { frameworkId, roleSkillValues: skillFilterValues(roleSkills, terms) } : undefined;
+}
+
+/**
+ * Adds a page of "Other content" to what is shown. The next page starts after what the server
+ * returned, not after what is shown, so an item dropped as already shown doesn't shift it.
+ */
+export function appendOtherPage(
+  shown: IContent[],
+  page: IContent[],
+  offset: number,
+): { content: IContent[]; nextOffset: number } {
+  const content = offset === 0 ? page : [...shown, ...page.filter((c) => !shown.some((p) => p.identifier === c.identifier))];
+  return { content, nextOffset: offset + page.length };
+}
+
+/** Hands out a token per request; only the newest one may apply its response. */
+export function latestRequestGuard(): { next: () => number; isLatest: (token: number) => boolean; invalidate: () => void } {
+  let current = 0;
+  return {
+    next: () => ++current,
+    isLatest: (token) => token === current,
+    invalidate: () => { current += 1; },
+  };
+}
+
 const PAGE_SIZE = 20;
-const EMPTY_SKILLS: string[] = [];
+const NO_ITEMS: IContent[] = [];
+
+/** The browse "Other content" pages through: set by each new main-list browse, reused by its Load more. */
+interface IOtherBrowse {
+  filters: Record<string, unknown>;
+  /** Results the main list already holds, left out here. */
+  isMatch: (item: IContent) => boolean;
+  /** How many results the main list holds, to take off the browse's total. */
+  matchedCount: number;
+  query: string;
+  sortBy: Record<string, string>;
+  fields: string[] | undefined;
+}
 
 /**
  * Returns allowed primaryCategory values for the currently selected unit,
  * driven by editorConfig.config.hierarchy.levelN.children.Content.
  * Falls back to the full LIBRARY_PRIMARY_CATEGORIES constant.
+ *
+ * An Evaluation Course profile overrides this entirely, at every depth
+ * (root or any Course Unit) — its content must be Question Sets or ECML
+ * assessment content only, never regular course material.
  */
 export function useAllowedCategories(): string[] {
   const config = useEditorStore((s) => s.editorConfig);
+  const editorProfile = useEditorStore((s) => s.editorProfile);
   const selectedNodeId = useTreeStore((s) => s.selectedNodeId);
   const treeData = useTreeStore((s) => s.treeData);
+
+  if (editorProfile.restrictedContentCategories) {
+    return editorProfile.restrictedContentCategories;
+  }
 
   // Compute selected node depth (root = 0)
   const depth = useCallback(() => {
@@ -123,11 +278,9 @@ export function useLibrary() {
   const allowedCategories = useAllowedCategories();
   const editorProfile = useEditorStore((s) => s.editorProfile);
   const activeAssessmentSlot = useUiStore((s) => s.activeAssessmentSlot);
-  const activeNodeMeta = useTreeStore((s) => s.activeNodeMeta);
+  const activeLevelExamTarget = useUiStore((s) => s.activeLevelExamTarget);
   const treeData = useTreeStore((s) => s.treeData);
   const treeCache = useTreeStore((s) => s.treeCache);
-  const selectedNodeId = useTreeStore((s) => s.selectedNodeId);
-  const getNodeById = useTreeStore((s) => s.getNodeById);
   const skillCategory = useSkillCategory();
   // The LP root's EXPLICITLY chosen Curriculum only — never the channel/
   // context default (contentFramework) that useEditorInit/SparkMetaForm
@@ -138,22 +291,76 @@ export function useLibrary() {
     ? getExplicitCurriculum(treeData[0], treeCache)
     : undefined;
   const searchTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const lp = useLpCompetency();
+  const competency = editorProfile.competencyScoped
+    ? lpCompetencyScope(lp.frameworkId, lp.roleSkills, lp.terms)
+    : undefined;
+  const course = useCourseCompetency();
+  // Course with skills: the main list is narrowed to them, and the rest sits in "Other content".
+  const courseSkillFiltered = course.ready;
+  const [otherContent, setOtherContent] = useState<IContent[]>(NO_ITEMS);
+  // Read by fetchOtherPage, which runs after an await and would otherwise see a stale list.
+  const otherContentRef = useRef(otherContent);
+  otherContentRef.current = otherContent;
+  const [otherTotal, setOtherTotal] = useState(0);
+  // How far the server has paged, counted from what it returned: dropping an item already shown
+  // must not shift the next page's offset.
+  const [otherOffset, setOtherOffset] = useState(0);
+  // The server's own total for the unskilled browse, matches included: the bound for otherOffset.
+  // (otherTotal has the matches taken off, so it can't be compared with a raw offset.)
+  const [otherRawTotal, setOtherRawTotal] = useState(0);
+  const [otherLoading, setOtherLoading] = useState(false);
+  const otherBrowse = useRef<IOtherBrowse | null>(null);
+  // A slow page of an older browse must not land in the current list.
+  const otherGuard = useRef(latestRequestGuard()).current;
+  // The same for the main list: an earlier, slower search (e.g. the unfiltered one fired before
+  // the course's skills resolved) must not replace a newer one's results.
+  const mainGuard = useRef(latestRequestGuard()).current;
 
-  // Same resolved skill-category field a Level's own SkillPicker writes to
-  // (never the reserved Sunbird `competencies` field — see lpStructure.ts).
-  const selectedLevelSkills = skillCategory && Array.isArray(activeNodeMeta[skillCategory.code])
-    ? activeNodeMeta[skillCategory.code] as string[]
-    : EMPTY_SKILLS;
+  const clearOther = () => {
+    otherGuard.invalidate();
+    otherBrowse.current = null;
+    setOtherContent(NO_ITEMS);
+    setOtherTotal(0);
+    setOtherOffset(0);
+    setOtherRawTotal(0);
+    setOtherLoading(false);
+  };
 
-  // A regular content Level (not root, not a pre/post/level-assessment slot
-  // — those hold exactly one course and have no skill picker of their own).
-  // Only this context requires skills to be picked before browsing.
-  const selectedNode = selectedNodeId ? getNodeById(selectedNodeId) : undefined;
-  const isLpLevel = editorProfile.competencyScoped
-    && !!selectedNode?.isFolder && !!selectedNode.parent && !isAssessmentLevel(selectedNode);
+  // One page of "Other content": the first replaces the list, later ones (Load more) append.
+  const fetchOtherPage = async (browse: IOtherBrowse, offset: number) => {
+    const token = otherGuard.next();
+    setOtherLoading(true);
+    try {
+      const { content, count } = await compositeSearch({
+        filters: browse.filters,
+        query: browse.query,
+        limit: PAGE_SIZE,
+        offset,
+        channel: channel || undefined,
+        sortBy: browse.sortBy,
+        fields: browse.fields,
+      });
+      if (!otherGuard.isLatest(token)) return;
+      const page = appendOtherPage(otherContentRef.current, content.filter((c) => !browse.isMatch(c)), offset);
+      setOtherContent(page.content);
+      // The server's offset counts every result it returned, the dropped matches included.
+      setOtherOffset(offset + content.length);
+      setOtherTotal(Math.max(0, count - browse.matchedCount));
+      setOtherRawTotal(count);
+    } catch (e) {
+      console.error('[useLibrary] other content load error:', e);
+    } finally {
+      if (otherGuard.isLatest(token)) setOtherLoading(false);
+    }
+  };
 
+  const isPickingEvaluationCourse = !!activeAssessmentSlot || !!activeLevelExamTarget;
+
+  const skillScope = useSkillScope();
+  const browseSkills = resolveBrowseSkills(skillScope);
   const emptyReason = computeLibraryEmptyReason(
-    editorProfile.competencyScoped, lpFrameworkId, isLpLevel, activeAssessmentSlot, selectedLevelSkills,
+    editorProfile.competencyScoped, competency?.frameworkId ?? lpFrameworkId, isPickingEvaluationCourse,
   );
 
   const load = useCallback(
@@ -164,19 +371,25 @@ export function useLibrary() {
       reset = true,
       sortAZ = false,
     ) => {
+      const token = mainGuard.next();
       store.setLoading(true);
       try {
-        // No Curriculum chosen yet, or (viewing a content Level) no skills
-        // selected on it yet: nothing to scope the search by, so show
-        // nothing rather than every course in the framework (see
-        // emptyReason above for why each case applies).
+        // Neither a Curriculum nor a skill framework chosen: nothing to scope the search by, so
+        // show nothing rather than every course (see computeLibraryEmptyReason).
         if (emptyReason) {
           store.setContent([], 0);
+          clearOther();
           return;
         }
         let filters: Record<string, unknown>;
         if (editorProfile.competencyScoped) {
-          const lpFilters = buildLpLibraryFilters(activeAssessmentSlot, selectedLevelSkills, skillCategory?.code, lpFrameworkId);
+          // The scope is held as codes, but courses may still be tagged with legacy names — match
+          // either.
+          const lpFilters = buildLpLibraryFilters(
+            activeAssessmentSlot, isPickingEvaluationCourse,
+            skillFilterValues(browseSkills, skillCategory?.terms), skillCategory?.code, lpFrameworkId,
+            competency,
+          );
           filters = { status: ['Live'], ...lpFilters };
         } else {
           filters = {
@@ -191,6 +404,13 @@ export function useLibrary() {
           if (advancedFilters?.subject?.length) filters['subject'] = advancedFilters.subject;
           if (advancedFilters?.primaryCategory?.length) filters['primaryCategory'] = advancedFilters.primaryCategory;
         }
+        // The browse without the course's skill filter, for the "Other content" search below.
+        const unskilledFilters = { ...filters };
+        const skillMatch = courseSkillFiltered && course.frameworkId && course.skillField
+          ? buildCourseLibraryFilters(course.frameworkId, course.skillField, course.skills, course.terms)
+          : undefined;
+        if (skillMatch) Object.assign(filters, skillMatch);
+        const sortBy: Record<string, string> = sortAZ ? { name: 'asc' } : { lastUpdatedOn: 'desc' };
 
         const currentOffset = reset ? 0 : store.offset;
 
@@ -200,23 +420,48 @@ export function useLibrary() {
           limit: query ? 50 : PAGE_SIZE,
           offset: currentOffset,
           channel: channel || undefined,
-          sortBy: sortAZ ? { name: 'asc' } : { lastUpdatedOn: 'desc' },
-          fields: buildSearchFields(editorProfile.competencyScoped, skillCategory?.code),
+          sortBy,
+          fields: buildSearchFields(editorProfile.competencyScoped, skillCategory?.code, course.skillField),
         });
+        if (!mainGuard.isLatest(token)) return;
 
         if (reset) {
           store.setContent(content, count);
         } else {
           store.appendContent(content, count);
         }
+
+        // A new browse restarts "Other content" from its first page; the main list's Load more
+        // leaves it alone (it pages itself through loadMoreOther).
+        if (reset) {
+          if (!skillMatch || !course.skillField || !course.frameworkId) {
+            clearOther();
+          } else {
+            const { frameworkId, skillField } = course;
+            const matchValues = skillFilterValues(course.skills, course.terms);
+            const browse: IOtherBrowse = {
+              filters: unskilledFilters,
+              isMatch: (item) => isCourseSkillMatch(item as unknown as Record<string, unknown>, frameworkId, skillField, matchValues),
+              matchedCount: count,
+              query,
+              sortBy,
+              fields: buildSearchFields(editorProfile.competencyScoped, skillCategory?.code, course.skillField),
+            };
+            otherBrowse.current = browse;
+            // Not awaited: the main list is ready now and shouldn't wait on "Other content", which
+            // has its own loading state and catches its own errors.
+            void fetchOtherPage(browse, 0);
+          }
+        }
+
       } catch (e) {
         console.error('[useLibrary] load error:', e);
       } finally {
-        store.setLoading(false);
+        if (mainGuard.isLatest(token)) store.setLoading(false);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allowedCategories, channel, editorProfile, activeAssessmentSlot, selectedLevelSkills, skillCategory, lpFrameworkId, emptyReason],
+    [allowedCategories, channel, editorProfile, activeAssessmentSlot, isPickingEvaluationCourse, browseSkills, skillCategory, lpFrameworkId, emptyReason, competency?.frameworkId, competency?.roleSkillValues, courseSkillFiltered, course],
   );
 
   // Reset any in-progress search when the resolved framework (Curriculum)
@@ -230,24 +475,46 @@ export function useLibrary() {
   }, [lpFrameworkId]);
 
   // Initial/channel-driven load — applies to every profile.
+  // editorProfile.key is included because it resolves asynchronously
+  // (useEditorInit calls setEditorProfile after this hook's own mount
+  // effect may already have fired with the store's default collectionProfile)
+  // — without it, an Evaluation Course's restrictedContentCategories would
+  // never take effect: the very first load() call captures the default
+  // (unrestricted) allowedCategories, and nothing else re-triggers this
+  // effect since channel itself doesn't change once the profile resolves.
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel]);
+  }, [channel, editorProfile.key]);
 
   // LP-only: re-run on anything that changes what the search should be
-  // scoped to (assessment slot armed, a Level's selected skills, the root's
-  // Curriculum, or which node is selected — moving from a skills-empty Level
-  // to the root/another node can change emptyReason without changing
-  // selectedLevelSkills itself, e.g. both read as []). Gated by
-  // competencyScoped so Collection's user-driven search/filter/sort state
-  // (set via the search/setFilter/etc. callbacks below) is never silently
-  // reset just because the author clicked a different tree node.
+  // scoped to (assessment slot or Level Exam target armed, the path's skill
+  // scope, the root's Curriculum, its skill framework or target role). The
+  // selected tree node doesn't scope the search, so clicking around the path
+  // doesn't reload it. Gated by competencyScoped so Collection's user-driven
+  // search/filter/sort state (set via the search/setFilter/etc. callbacks
+  // below) is never silently reset.
   useEffect(() => {
     if (!editorProfile.competencyScoped) return;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorProfile.competencyScoped, activeAssessmentSlot, selectedLevelSkills.join('|'), lpFrameworkId, selectedNodeId]);
+  }, [editorProfile.competencyScoped, activeAssessmentSlot, activeLevelExamTarget, browseSkills.join('|'), lpFrameworkId, competency?.frameworkId, competency?.roleSkillValues.join('|')]);
+
+  // Course-only: re-run when the course's skill framework or skills change. The author's
+  // search/filter/sort state is kept, since the change re-sorts the same browse rather than
+  // starting a new one.
+  const courseSkillsKey = course.skills.join('|');
+  const courseEffectMounted = useRef(false);
+  useEffect(() => {
+    // The channel/profile effect above already ran the first load.
+    if (!courseEffectMounted.current) {
+      courseEffectMounted.current = true;
+      return;
+    }
+    if (editorProfile.competencyScoped) return;
+    load(store.searchQuery, store.activeFilter, store.advancedFilters, true, store.sortAZ);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [course.ready, course.frameworkId, course.skillField, courseSkillsKey]);
 
   const search = useCallback(
     (query: string) => {
@@ -294,6 +561,13 @@ export function useLibrary() {
 
   const hasMore = store.allContent.length < store.totalCount;
 
+  const loadMoreOther = useCallback(() => {
+    const browse = otherBrowse.current;
+    if (!browse || otherLoading) return;
+    void fetchOtherPage(browse, otherOffset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [otherLoading, otherOffset, channel]);
+
   return {
     content: store.filteredContent,
     isLoading: store.isLoading,
@@ -315,5 +589,14 @@ export function useLibrary() {
     // LP profile only — why content is (or would be) empty, so the dock can
     // show a guiding message instead of the generic "no results" state.
     emptyReason,
+    // Course profile only — with skills, the main list holds the content that teaches them and
+    // otherContent the rest; without, a hint to pick them.
+    skillMatched: courseSkillFiltered,
+    otherContent,
+    otherTotal,
+    otherLoading,
+    otherHasMore: otherHasMorePages(otherOffset, otherRawTotal),
+    loadMoreOther,
+    courseHint: courseLibraryHint(course),
   };
 }

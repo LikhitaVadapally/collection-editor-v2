@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Search, Library, SlidersHorizontal, ArrowUpAZ, Clock, PanelRightClose, Info } from 'lucide-react';
+import { Search, Library, SlidersHorizontal, ArrowUpAZ, Clock, PanelRightClose, Info, X, ChevronDown, ChevronRight } from 'lucide-react';
 import type { EditorMode } from '../../types/editor';
 import type { IContent } from '../../types/content';
 import { CT_FILTERS } from '../../types/content';
@@ -9,7 +9,8 @@ import { useLabels } from '../../hooks/useLabels';
 import { useTreeStore } from '../../store/tree.store';
 import { useEditorStore } from '../../store/editor.store';
 import { useUiStore } from '../../store/ui.store';
-import { getAssessmentCourseInfo, hasExplicitCurriculum, isAssessmentSlotFilled, isPrePostSlot } from '../../utils/lpStructure';
+import { getRootCompetencyFramework } from '../../utils/lpCompetency';
+import { getLevelExamCourse, hasExplicitCurriculum, isAssessmentSlotFilled, isEvaluationCourse, isPrePostSlot, wouldBecomeAmbiguousSlot } from '../../utils/lpStructure';
 import { LibraryCard } from './LibraryCard';
 import { FilterChips } from './FilterChips';
 import { LibraryFilterPanel } from './LibraryFilterPanel';
@@ -59,11 +60,23 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
     loadMore,
     activeAssessmentSlot,
     emptyReason,
+    skillMatched,
+    otherContent,
+    otherTotal,
+    otherLoading,
+    otherHasMore,
+    loadMoreOther,
+    courseHint,
   } = useLibrary();
+  // Course: "Other content" starts collapsed so the skill-matched content leads.
+  const [othersOpen, setOthersOpen] = useState(false);
 
   const { addResource, selectedNodeId, treeData, treeCache } = useTreeStore();
   const setActiveAssessmentSlot = useUiStore(s => s.setActiveAssessmentSlot);
+  const activeLevelExamTarget = useUiStore(s => s.activeLevelExamTarget);
+  const setActiveLevelExamTarget = useUiStore(s => s.setActiveLevelExamTarget);
   const isLearningPath = useEditorStore(s => s.editorProfile.competencyScoped);
+  const restrictedContentCategories = useEditorStore(s => s.editorProfile.restrictedContentCategories);
   const isEditable = editorMode === 'edit';
 
   // LP profile: the header shows where an "Add" click will land — "Open a
@@ -75,67 +88,102 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [activeFilters, setActiveFilters] = useState<LibraryFilters>({});
   const [previewContent, setPreviewContent] = useState<IContent | null>(null);
-  const [checkingAssessmentCourseId, setCheckingAssessmentCourseId] = useState<string | null>(null);
 
   // Build a set of already-added resource identifiers for O(1) lookup
   const addedIds = useMemo(() => collectResourceIds(treeData), [treeData]);
 
-  // Filling the Prior/Outcome Assessment slot: only a question-set-only
-  // course qualifies, and there's no metadata marker for that — the check
-  // requires reading the course's own hierarchy (Phase 1), done here on
-  // selection rather than filtering search results.
+  // Filling the Prior/Outcome Assessment slot: useLibrary's search is
+  // already filtered to primaryCategory: 'Evaluation Course' while a slot
+  // is armed, so `content` only ever contains eligible courses — the
+  // isEvaluationCourse check below is a defensive fallback, not the
+  // primary gate.
   const handleFillAssessmentSlot = useCallback(
-    async (item: IContent, slot: 'pre' | 'post') => {
+    (item: IContent, slot: 'pre' | 'post') => {
       const rootId = treeData[0]?.id;
-      if (!rootId || checkingAssessmentCourseId) return;
+      if (!rootId) return;
       // The slot stays armed while its detail page is open, so an add click
       // can arrive for an already-filled slot — say so up front instead of
-      // running the question-set check and reporting the wrong problem.
+      // running the Evaluation Course check and reporting the wrong problem.
       if (isAssessmentSlotFilled(treeData[0]?.children ?? [], slot)) {
         toast.error(slot === 'pre'
           ? lbl.learningPath.priorSlotFilledToast
           : lbl.learningPath.outcomeSlotFilledToast);
         return;
       }
-      setCheckingAssessmentCourseId(item.identifier);
-      try {
-        const { qualifies, meta } = await getAssessmentCourseInfo(item.identifier);
-        if (!qualifies) {
-          toast.error(lbl.learningPath.notAssessmentCourseToast.replace('{name}', item.name));
-          return;
-        }
-        // Merge the course's own full metadata (framework + its skill tags) —
-        // the search item only carries the LP framework's skill field, which
-        // is the wrong one when the course was tagged under another framework.
-        const enriched = { ...item, ...meta } as unknown as IContent;
-        const added = addResource(enriched, rootId, { isAssessmentCourse: true, slot });
-        if (added === false) {
-          toast.error(lbl.learningPath.bothSlotsFilledToast);
-          return;
-        }
-        toast.success(lbl.libraryDock.itemAddedToast.replace('{name}', item.name));
-        setActiveAssessmentSlot(null);
-      } catch (e) {
-        console.error('[LibraryDock] assessment-course check failed:', e);
-        toast.error(lbl.learningPath.assessmentCheckFailedToast);
-      } finally {
-        setCheckingAssessmentCourseId(null);
+      if (!isEvaluationCourse(item)) {
+        toast.error(lbl.learningPath.notAssessmentCourseToast.replace('{name}', item.name));
+        return;
       }
+      const added = addResource(item, rootId, { isAssessmentCourse: true, slot });
+      if (added === false) {
+        toast.error(lbl.learningPath.bothSlotsFilledToast);
+        return;
+      }
+      toast.success(lbl.libraryDock.itemAddedToast.replace('{name}', item.name));
+      setActiveAssessmentSlot(null);
     },
-    [treeData, addResource, setActiveAssessmentSlot, checkingAssessmentCourseId, lbl],
+    [treeData, addResource, setActiveAssessmentSlot, lbl],
+  );
+
+  // Filling a content Level's optional Level Exam course — same Evaluation
+  // Course check as the Prior/Outcome slots, scoped to one Level (by id)
+  // instead of root.
+  const handleFillLevelExam = useCallback(
+    (item: IContent, levelId: string) => {
+      const levelNode = useTreeStore.getState().getNodeById(levelId);
+      if (!levelNode) return;
+      if (getLevelExamCourse(levelNode)) {
+        toast.error(lbl.learningPath.levelExamAlreadyFilledToast);
+        return;
+      }
+      if (!isEvaluationCourse(item)) {
+        toast.error(lbl.learningPath.notAssessmentCourseToast.replace('{name}', item.name));
+        return;
+      }
+      // A Level Exam course reduces this Level to just itself until other
+      // content is added — first/last position is then indistinguishable
+      // from a genuine Prior/Outcome slot on the next reload. Doesn't
+      // apply once the Level already has other content (children.length
+      // !== 1 regardless of this course's shape) or sits in a middle
+      // position — see wouldBecomeAmbiguousSlot's own doc.
+      const rootLevels = treeData[0]?.children ?? [];
+      if (wouldBecomeAmbiguousSlot(rootLevels, levelNode)) {
+        toast.error(lbl.learningPath.levelNeedsMixedContentToast);
+        return;
+      }
+      const added = addResource(item, levelId, { isAssessmentCourse: true });
+      if (added === false) {
+        toast.error(lbl.learningPath.itemAlreadyInPathToast.replace('{name}', item.name));
+        return;
+      }
+      toast.success(lbl.libraryDock.itemAddedToast.replace('{name}', item.name));
+      setActiveLevelExamTarget(null);
+    },
+    [treeData, addResource, setActiveLevelExamTarget, lbl],
   );
 
   const handleAdd = useCallback(
     (item: IContent) => {
+      // Filling the Prior/Outcome Assessment slot or a Level Exam target
+      // picks an Evaluation Course, which defines the skill scope rather
+      // than conforming to one — it isn't required to belong to the path's
+      // chosen Curriculum, so these flows must bypass the Curriculum gate
+      // below entirely, not just skip the skill-tag check.
+      if (activeAssessmentSlot) {
+        handleFillAssessmentSlot(item, activeAssessmentSlot);
+        return;
+      }
+      if (activeLevelExamTarget) {
+        handleFillLevelExam(item, activeLevelExamTarget);
+        return;
+      }
       // Every course carries a skill tag under its OWN framework — with no
       // Curriculum chosen yet, the path has nothing to check that tag
       // against, and the course would just get pruned the moment one is set.
-      if (isLearningPath && !hasExplicitCurriculum(treeData[0], treeCache)) {
+      // A competency (skill) framework scopes the path just as well as a Curriculum does.
+      if (isLearningPath && !hasExplicitCurriculum(treeData[0], treeCache)
+        && !getRootCompetencyFramework(treeData[0], treeCache)) {
         toast.error(lbl.learningPath.selectCurriculumFirstToast);
-        return;
-      }
-      if (activeAssessmentSlot) {
-        handleFillAssessmentSlot(item, activeAssessmentSlot);
         return;
       }
       if (!selectedNodeId) {
@@ -176,6 +224,21 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
         });
         return;
       }
+      // Interim guard (no persisted "why is this Level shaped like this"
+      // marker exists yet — see plan doc): an empty first/last Level about
+      // to receive its only course is the exact shape a Prior/Outcome slot
+      // has, so an Evaluation Course landing here unflagged would read back
+      // as one on the next reload. Scoped to the generic add path only —
+      // the dedicated Prior/Outcome picker (handleFillAssessmentSlot) and
+      // Level Exam picker (handleFillLevelExam), both above, are separate
+      // flows with their own copy of this same check; a Level Exam course
+      // paired with other content in the same Level never hits this
+      // regardless (children.length !== 1 once there's more than the one
+      // course).
+      if (isLearningPath && wouldBecomeAmbiguousSlot(treeData[0]?.children ?? [], selectedNode) && isEvaluationCourse(item)) {
+        toast.error(lbl.learningPath.levelNeedsMixedContentToast);
+        return;
+      }
       const added = addResource(item, selectedNodeId);
       if (added === false) {
         toast.error((isLearningPath
@@ -185,7 +248,7 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
       }
       toast.success(lbl.libraryDock.itemAddedToast.replace('{name}', item.name));
     },
-    [activeAssessmentSlot, handleFillAssessmentSlot, selectedNodeId, addResource, treeData, treeCache, lbl, isLearningPath],
+    [activeAssessmentSlot, handleFillAssessmentSlot, activeLevelExamTarget, handleFillLevelExam, selectedNodeId, addResource, treeData, treeCache, lbl, isLearningPath],
   );
 
   const handleApplyFilters = useCallback(
@@ -218,6 +281,48 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
     [activeFilters],
   );
 
+  // Course with skills: what the browse finds that teaches none of them — apart and collapsed, so the
+  // author can still add it.
+  const renderOtherContent = () => (skillMatched && otherTotal > 0 ? (
+    <div className={styles.otherContent} data-testid="library-other-content">
+      <button
+        type="button"
+        className={styles.otherContentToggle}
+        onClick={() => setOthersOpen((v) => !v)}
+        aria-expanded={othersOpen}
+      >
+        {othersOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span>{lbl.libraryDock.otherContentHeading.replace('{count}', String(otherTotal))}</span>
+      </button>
+      {othersOpen && (
+        <>
+          <span className={styles.otherContentHint}>{lbl.libraryDock.otherContentHint}</span>
+          {otherContent.map((item) => (
+            <LibraryCard
+              key={item.identifier}
+              item={item}
+              onAdd={handleAdd}
+              onPreview={handleCardPreview}
+              isDraggable={isEditable}
+              isAdded={addedIds.has(item.identifier)}
+            />
+          ))}
+          {otherHasMore && (
+            <button
+              type="button"
+              className={styles.loadMoreBtn}
+              onClick={loadMoreOther}
+              disabled={otherLoading}
+              aria-label={lbl.libraryDock.loadMoreAriaLabel}
+            >
+              {otherLoading ? lbl.libraryDock.loadingText : lbl.libraryDock.loadMoreText}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  ) : null);
+
   return (
     <div className={styles.dock}>
       {/* Header — collapse control sits to the left of the Library icon */}
@@ -239,7 +344,23 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
           )}
         </div>
         {libraryTargetLabel && (
-          <span className={styles.libraryTargetLabel}>{libraryTargetLabel}</span>
+          (activeAssessmentSlot || activeLevelExamTarget) ? (
+            // The whole chip is the dismiss — clicking it again unarms,
+            // same toggle behavior as the source row (AssessmentSlotItem/
+            // LevelExamItem), rather than a separate nested X button.
+            <button
+              type="button"
+              className={styles.libraryTargetChip}
+              onClick={() => setActiveAssessmentSlot(null)}
+              aria-label={lbl.libraryDock.cancelTargetAriaLabel}
+              title={lbl.libraryDock.cancelTargetAriaLabel}
+            >
+              <span className={styles.libraryTargetLabel}>{libraryTargetLabel}</span>
+              <X size={11} aria-hidden="true" />
+            </button>
+          ) : (
+            <span className={styles.libraryTargetLabel}>{libraryTargetLabel}</span>
+          )
         )}
       </div>
 
@@ -289,10 +410,20 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
 
       {/* Content type filter chips — LP profile only ever searches Courses
           (see useLibrary's buildLpLibraryFilters), so show that as the sole,
-          permanently-active chip instead of the generic category list. */}
+          permanently-active chip instead of the generic category list. An
+          Evaluation Course profile narrows CT_FILTERS down to its own
+          restricted categories (still real, switchable pills — unlike LP's
+          single always-'all' chip — since there's more than one allowed
+          category to filter between). */}
       <div className={styles.filters}>
         <FilterChips
-          filters={isLearningPath ? LP_COURSE_FILTER : CT_FILTERS}
+          filters={
+            isLearningPath
+              ? LP_COURSE_FILTER
+              : restrictedContentCategories
+                ? [CT_FILTERS[0], ...CT_FILTERS.filter((f) => restrictedContentCategories.includes(f.value))]
+                : CT_FILTERS
+          }
           active={activeFilter}
           onChange={setFilter}
         />
@@ -302,6 +433,16 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
       <div className={styles.mainArea}>
         {/* Card list */}
         <div className={styles.cardList} role="list" aria-label={lbl.libraryDock.libraryContentAriaLabel}>
+          {/* Course with no skills yet: picking them sorts the content that teaches them first. */}
+          {courseHint === 'pickSkills' && (
+            <div className={styles.courseHint} data-testid="library-pick-skills-hint">
+              <Info size={14} />
+              <span>{lbl.libraryDock.pickSkillsHint}</span>
+            </div>
+          )}
+          {skillMatched && content.length > 0 && (
+            <div className={styles.sectionHeading}>{lbl.libraryDock.matchingHeading}</div>
+          )}
           {isLoading && content.length === 0 ? (
             // Loading skeleton
             Array.from({ length: 4 }).map((_, i) => (
@@ -338,8 +479,10 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
                   {isLoading ? lbl.libraryDock.loadingText : lbl.libraryDock.loadMoreText}
                 </button>
               )}
+              {renderOtherContent()}
             </>
           ) : (
+            <>
             <div className={styles.emptyState}>
               <Search size={24} />
               {emptyReason === 'noCurriculum' ? (
@@ -347,10 +490,10 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
                   <p>{lbl.learningPath.noCurriculumEmptyTitle}</p>
                   <span>{lbl.learningPath.noCurriculumEmptyHint}</span>
                 </>
-              ) : emptyReason === 'noSkills' ? (
+              ) : skillMatched ? (
                 <>
-                  <p>{lbl.learningPath.noSkillsEmptyTitle}</p>
-                  <span>{lbl.learningPath.noSkillsEmptyHint}</span>
+                  <p>{lbl.libraryDock.noSkillMatchTitle}</p>
+                  <span>{lbl.libraryDock.noSkillMatchHint}</span>
                 </>
               ) : (
                 <>
@@ -359,6 +502,8 @@ export const LibraryDock: React.FC<LibraryDockProps> = ({ editorMode, collapsed 
                 </>
               )}
             </div>
+            {renderOtherContent()}
+            </>
           )}
         </div>
 

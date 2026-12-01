@@ -7,6 +7,9 @@ import { useIsDraftStatus, useSelectedNodeIsUnit } from '../../hooks/useContentS
 import { useLabels } from '../../hooks/useLabels';
 import { useEditorStore } from '../../store/editor.store';
 import { useSkillCategory } from '../../hooks/useSkillCategory';
+import { useLpCompetency } from '../../hooks/useLpCompetency';
+import { useCourseCompetency } from '../../hooks/useCourseCompetency';
+import { cardCaption, courseSkillTags, skillTags, type ISkillTag } from '../../utils/libraryCardMeta';
 import styles from './LibraryCard.module.scss';
 
 const CT_ICONS: Record<string, React.ElementType> = {
@@ -39,12 +42,14 @@ export const LibraryCard: React.FC<LibraryCardProps> = ({
 
   const competencyScoped = useEditorStore(s => s.editorProfile.competencyScoped);
   const skillCategory = useSkillCategory();
-  const skillTags = competencyScoped && skillCategory
-    ? (() => {
-        const raw = (item as unknown as Record<string, unknown>)[skillCategory.code];
-        return Array.isArray(raw) ? raw as string[] : raw ? [String(raw)] : [];
-      })()
-    : [];
+  const { roleSkills } = useLpCompetency();
+  const course = useCourseCompetency();
+  const itemFields = item as unknown as Record<string, unknown>;
+  // A path's library: the course's skills, the target role's first. A Course's library: the item's
+  // skills in the course's own framework, the course's skills first.
+  const tags: ISkillTag[] = competencyScoped
+    ? (skillCategory ? skillTags(itemFields[skillCategory.code], roleSkills, skillCategory.terms) : [])
+    : courseSkillTags(itemFields, course);
 
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: item.identifier,
@@ -79,14 +84,19 @@ export const LibraryCard: React.FC<LibraryCardProps> = ({
       {/* Info */}
       <div className={styles.info}>
         <span className={styles.name} title={item.name}>{item.name}</span>
-        <span className={styles.meta}>
-          {item.organisation?.[0] ?? item.channel ?? ''}
-          {item.organisation?.[0] && item.primaryCategory ? ' · ' : ''}
-          {item.primaryCategory ?? ''}
-        </span>
-        {skillTags.length > 0 && (
+        <span className={styles.meta}>{cardCaption(item)}</span>
+        {tags.length > 0 && (
           <span className={styles.skillTags}>
-            {skillTags.slice(0, 3).map(t => <span key={t} className={styles.skillTag}>{t}</span>)}
+            {tags.slice(0, 3).map(t => (
+              <span key={t.code} className={[styles.skillTag, t.matched ? styles.skillTagMatched : ''].filter(Boolean).join(' ')}>
+                {t.label}
+              </span>
+            ))}
+            {tags.length > 3 && (
+              <span className={styles.skillTag} title={tags.slice(3).map(t => t.label).join(', ')}>
+                {lbl.libraryCard.moreSkills.replace('{count}', String(tags.length - 3))}
+              </span>
+            )}
           </span>
         )}
       </div>

@@ -15,9 +15,10 @@ interface TreeState {
   // actions
   setTreeData: (nodes: INode[]) => void;
   selectNode: (id: string) => void;
-  updateNode: (id: string, patch: Record<string, unknown>, extraMirrorKeys?: string[]) => void;
+  /** `silent` skips marking the tree dirty (load-time normalization, not a user edit). */
+  updateNode: (id: string, patch: Record<string, unknown>, extraMirrorKeys?: string[], opts?: { silent?: boolean }) => void;
   addNode: (parentId: string, type: 'unit' | 'subunit') => string;
-  deleteNode: (id: string) => void;
+  deleteNode: (id: string) => boolean;
   reorderChildren: (parentId: string, fromIndex: number, toIndex: number) => void;
   addResource: (content: IContent, nodeId: string, opts?: { isAssessmentCourse?: boolean; slot?: 'pre' | 'post' }) => boolean;
   markDirty: () => void;
@@ -236,7 +237,11 @@ export const useTreeStore = create<TreeState>((set, get) => ({
     set({ selectedNodeId: id, breadcrumb, activeNodeMeta });
   },
 
-  updateNode: (id, patch, extraMirrorKeys) => {
+  updateNode: (id, patch, extraMirrorKeys, opts) => {
+    // A patch that only re-writes what the node already holds (form re-seeding a loaded value)
+    // isn't an edit, so it must not show "Unsaved".
+    const before = { ...(bfsFind(get().treeData, id)?.metadata ?? {}), ...(get().treeCache[id] ?? {}) };
+    const changes = Object.entries(patch).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k]));
     set((state) => ({
       treeData: deepMergeNode(state.treeData, id, patch, extraMirrorKeys),
       treeCache: {
@@ -255,7 +260,7 @@ export const useTreeStore = create<TreeState>((set, get) => ({
     }
     // Any node edit (root/unit/leaf form, inline title) must mark the tree
     // dirty so the debounced autosave in useSaveHierarchy actually runs.
-    get().markDirty();
+    if (changes && !opts?.silent) get().markDirty();
   },
 
   addNode: (parentId, _type) => {
@@ -271,6 +276,13 @@ export const useTreeStore = create<TreeState>((set, get) => ({
       return '';
     }
 
+    // The 'temp-' prefix is load-bearing (isNew detection throughout
+    // useSaveHierarchy/useSaveQuestion/etc. checks identifier.startsWith
+    // ('temp-')) — it must stay on the tree's own local id. metadata.code is
+    // a different concern: it's the value that actually reaches the backend
+    // and gets persisted, so it should look like any other content's code
+    // (a plain UUID), not carry the local-only 'temp-' placeholder along
+    // with it.
     const newId = 'temp-' + Math.random().toString(36).slice(2);
     const newNode: INode = {
       id: newId,
@@ -281,7 +293,7 @@ export const useTreeStore = create<TreeState>((set, get) => ({
       parent: parentId,
       metadata: {
         mimeType: 'application/vnd.ekstep.content-collection',
-        code: newId,
+        code: crypto.randomUUID(),
         name: profile.defaultUnitName,
         contentType: profile.unitContentType,
         primaryCategory: profile.unitPrimaryCategory,
@@ -314,11 +326,31 @@ export const useTreeStore = create<TreeState>((set, get) => ({
     // Never allow the root/collection node to be removed — it would leave the
     // tree empty with no way to add units back or recover in the UI.
     const rootId = get().treeData[0]?.id;
-    if (id === rootId) return;
+    if (id === rootId) return false;
+
+    // LP profile: removing a content Level's course must not leave that
+    // Level — if it sits at index 0/last — looking like a genuine pre/post
+    // Assessment slot (isAssessmentLevel: exactly one course, flagged).
+    // Same ambiguity wouldBecomeAmbiguousSlot guards against on add (a
+    // content Level with a Level Exam course, first/last, reduced to just
+    // that one course by deleting its other content).
+    const profile = useEditorStore.getState().editorProfile;
+    if (profile.derivedRoles) {
+      const node = bfsFind(get().treeData, id);
+      const parent = node?.parent ? bfsFind(get().treeData, node.parent) : undefined;
+      const levels = get().treeData[0]?.children ?? [];
+      const levelIndex = parent ? levels.findIndex((l) => l.id === parent.id) : -1;
+      if (levelIndex === 0 || levelIndex === levels.length - 1) {
+        const remaining = (parent!.children ?? []).filter((c) => c.id !== id);
+        if (remaining.length === 1 && !!remaining[0].metadata?.['isAssessmentCourse']) return false;
+      }
+    }
+
     set((state) => ({
       treeData: removeNode(state.treeData, id),
       selectedNodeId: state.selectedNodeId === id ? null : state.selectedNodeId,
     }));
+    return true;
   },
 
   reorderChildren: (parentId, fromIndex, toIndex) => {

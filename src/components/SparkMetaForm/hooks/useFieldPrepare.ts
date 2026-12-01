@@ -1,6 +1,8 @@
-import type { IFrameworkDetails, ITerm } from '../../../types/framework';
+import type { ICompetencyTagging, IFrameworkDetails, ITerm } from '../../../types/framework';
 import type { IEditorProfile } from '../../../types/profile';
 import { resolveSkillCategory } from '../../../hooks/useSkillCategory';
+import { toSkillCodes } from '../../../utils/skillTerms';
+import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD } from '../../../utils/lpCompetency';
 
 // Design labels for the LP root's consumption-policy field — the raw values
 // match the Viewer Service's tracking_policies enum (strict | adaptive |
@@ -39,6 +41,8 @@ export interface PreparedField {
   sourceCategory?: string;
   defaultValue?: unknown;
   currentValue?: unknown;
+  /** The framework's skill category field — values are term codes. */
+  isSkillField?: boolean;
 }
 
 export const SECTION_DISPLAY: Record<string, { title: string; description?: string }> = {
@@ -50,6 +54,8 @@ export const SECTION_DISPLAY: Record<string, { title: string; description?: stri
   'Fourth Section': { title: 'Licensing & Attribution', description: 'Copyright and usage rights information.' },
   'Sixth Section':  { title: 'Licensing & Attribution', description: 'Copyright and usage rights information.' },
   'Consumption policy': { title: 'Consumption policy', description: 'How learners move through this path.' },
+  'Skills': { title: 'Skills', description: 'The skills learners gain from this course.' },
+  'Path skills': { title: 'Skill framework and role', description: 'The skill framework and, optionally, the role this path prepares learners for.' },
 };
 
 export interface IFieldConfig extends PreparedField {
@@ -89,7 +95,27 @@ export interface IPrepareContext {
    *  (e.g. the LP root's `policy` field) when no category-definition form
    *  config is available yet. */
   profile?: IEditorProfile;
+  /** Labels for the skill framework, skills and target role fields; English when absent. */
+  competencyLabels?: ICompetencyFieldLabels;
 }
+
+export interface ICompetencyFieldLabels {
+  skillFramework: string;
+  selectSkillFramework: string;
+  skills: string;
+  selectSkills: string;
+  targetRole: string;
+  noTargetRole: string;
+}
+
+const DEFAULT_COMPETENCY_LABELS: ICompetencyFieldLabels = {
+  skillFramework: 'Skill framework',
+  selectSkillFramework: 'Select a skill framework',
+  skills: 'Skills',
+  selectSkills: 'Select skills',
+  targetRole: 'Target role (optional)',
+  noTargetRole: 'No target role',
+};
 
 const REVIEW_MODES = new Set(['review', 'read', 'sourcingreview', 'orgreview']);
 
@@ -143,6 +169,22 @@ const FIELD_TO_FW_CATEGORY: Record<string, string> = {
 // Fields whose values are stored/validated as term identifiers (not names).
 const TARGET_FW_FIELDS = new Set(['targetBoardIds', 'targetMediumIds', 'targetGradeLevelIds', 'targetSubjectIds']);
 
+// Classic curriculum categories are never the skill category, even when one
+// of them is a K-12 framework's highest-index category (NCF's topic).
+const NON_SKILL_CATEGORY_CODES = new Set(Object.values(FIELD_TO_FW_CATEGORY));
+
+/**
+ * The org framework's skill category code, when it has one. A field with
+ * this code is the content's skill tagging (lern-service credits these on
+ * course completion): always a multiselect bound to the category's terms,
+ * saved as term CODES — names are ambiguous when two terms share one. Legacy
+ * name values are normalised to codes so they still show as selected.
+ */
+function resolveFormSkillCategory(fw: IFrameworkDetails): { code: string; terms: ITerm[] } | undefined {
+  const skill = resolveSkillCategory(fw.organisationFramework?.categories);
+  return skill && !NON_SKILL_CATEGORY_CODES.has(skill.code) ? skill : undefined;
+}
+
 // ----- Public hook -----------------------------------------------------------
 export function useFieldPrepare(
   formConfig: Array<Record<string, unknown>>,
@@ -166,6 +208,8 @@ export function useFieldPrepare(
     if (c && !fieldsByCode.has(c)) fieldsByCode.set(c, f);
   }
 
+  const skillCategory = resolveFormSkillCategory(frameworkDetails);
+
   const seenCodes = new Set<string>();
   const prepared = formConfig.filter((field) => {
     // QR/Dial Code is managed via header buttons, not the root form
@@ -183,12 +227,15 @@ export function useFieldPrepare(
     return true;
   }).map((field): PreparedField => {
     const code = (field.code as string) ?? '';
-    const inputType = resolveInputType(field);
-    const options = resolveOptions(field, frameworkDetails, nodeMetadata, fieldsByCode, ctx);
+    const isSkillField = !!skillCategory && code === skillCategory.code;
+    const inputType = isSkillField ? 'multiselect' : resolveInputType(field);
+    const options = isSkillField
+      ? resolveFwOptions(code, skillCategory.code, field, frameworkDetails, nodeMetadata, fieldsByCode, true)
+      : resolveOptions(field, frameworkDetails, nodeMetadata, fieldsByCode, ctx);
     const rawValue = nodeMetadata[code];
-    const currentValue = applyFieldDefault(
-      code, normalizeCurrentValue(rawValue, inputType), inputType, nodeMetadata, ctx,
-    );
+    const currentValue = isSkillField
+      ? toSkillCodes(rawValue, skillCategory.terms)
+      : applyFieldDefault(code, normalizeCurrentValue(rawValue, inputType), inputType, nodeMetadata, ctx);
     const base: PreparedField = {
       code,
       label: (field.label as string) ?? code,
@@ -208,9 +255,10 @@ export function useFieldPrepare(
       depends: field.depends as string[] | undefined,
       tab: resolveTab(field),
       section: field.section as string | undefined,
-      sourceCategory: field.sourceCategory as string | undefined,
+      sourceCategory: (field.sourceCategory as string | undefined) ?? (isSkillField ? code : undefined),
       defaultValue: field.defaultValue ?? field.default,
       currentValue,
+      ...(isSkillField ? { isSkillField } : {}),
     };
 
     // dialcodes is only visible and required when dialcodeRequired === 'Yes'.
@@ -236,9 +284,127 @@ function adaptToFramework(
   isRoot: boolean,
   ctx: IPrepareContext,
 ): PreparedField[] {
-  return ctx.profile?.key === 'learningPath'
-    ? adaptLpCurriculumFields(fields, fw, meta, isRoot)
-    : adaptFrameworkFields(fields, fw, meta, isRoot);
+  if (ctx.profile?.key === 'learningPath') {
+    const curriculum = adaptLpCurriculumFields(fields, fw, meta, isRoot);
+    return isRoot && fw.competency ? adaptLpCompetencyFields(curriculum, fw.competency, meta, ctx) : curriculum;
+  }
+  const adapted = adaptFrameworkFields(fields, fw, meta, isRoot);
+  return isRoot && fw.competency ? adaptCompetencyFields(adapted, fw.competency, meta, ctx) : adapted;
+}
+
+const SKILLS_SECTION = 'Skills';
+const PATH_SKILLS_SECTION = 'Path skills';
+
+/**
+ * The "Skill framework" select, plus the stored framework when it is one of the channel's. A stored
+ * value that isn't (old content defaults to `NCF`) shows as unselected, and nothing is written
+ * until the author picks one.
+ */
+function skillFrameworkField(
+  competency: ICompetencyTagging,
+  meta: Record<string, unknown>,
+  ctx: IPrepareContext,
+  section: string,
+): { field: PreparedField; selected: string } {
+  const labels = ctx.competencyLabels ?? DEFAULT_COMPETENCY_LABELS;
+  const stored = typeof meta[COMPETENCY_FRAMEWORK_FIELD] === 'string' ? (meta[COMPETENCY_FRAMEWORK_FIELD] as string) : '';
+  const selected = stored && competency.frameworks.some(f => f.value === stored) ? stored : '';
+  return {
+    selected,
+    field: {
+      code: COMPETENCY_FRAMEWORK_FIELD, label: labels.skillFramework, inputType: 'select',
+      editable: computeEditable(COMPETENCY_FRAMEWORK_FIELD, true, ctx), tab: 'details', section,
+      placeholder: labels.selectSkillFramework,
+      options: competency.frameworks,
+      currentValue: selected || undefined,
+    },
+  };
+}
+
+/**
+ * Course skill tagging against a competency framework. lern credits a course's skills from two
+ * fields: `competencyFramework` (the CompetencyFramework id) and the framework's skill field — its
+ * last category code (`competency.skillField`: `skill`, `cuisine`, ...), holding the skill codes.
+ * Neither is the curriculum `framework` (Course Type), so the author picks the skill framework
+ * separately.
+ *
+ * - Adds a "Skill framework" select when the channel has any competency framework.
+ * - Once one is picked, its skill field becomes a multiselect of that framework's skills,
+ *   replacing any curriculum-framework field of the same code (e.g. USF's `skill`), since both
+ *   would write the same field.
+ * With no skill framework picked, the curriculum framework's skill field behaves as before.
+ */
+export function adaptCompetencyFields(
+  fields: PreparedField[],
+  competency: ICompetencyTagging,
+  meta: Record<string, unknown>,
+  ctx: IPrepareContext,
+): PreparedField[] {
+  if (competency.frameworksLoaded && competency.frameworks.length === 0) return fields;
+
+  const { field: frameworkField, selected } = skillFrameworkField(competency, meta, ctx, SKILLS_SECTION);
+  // The picked framework's skill field, known once it loads. Until then (or if the read fails) the
+  // form stays as it was: guessing `skill` would hide a curriculum field and show an empty Skills
+  // box under the wrong code.
+  const skillCode = competency.skillField;
+  const rest = fields.filter(f => f.code !== COMPETENCY_FRAMEWORK_FIELD && (!selected || !skillCode || f.code !== skillCode));
+  if (!selected || !skillCode) return [...rest, frameworkField];
+
+  const labels = ctx.competencyLabels ?? DEFAULT_COMPETENCY_LABELS;
+  const skillValue = toSkillCodes(meta[skillCode], competency.skills);
+  const skillField: PreparedField = {
+    code: skillCode, label: labels.skills, inputType: 'multiselect',
+    editable: computeEditable(skillCode, true, ctx), tab: 'details', section: SKILLS_SECTION,
+    placeholder: labels.selectSkills,
+    // Keep a stored code the framework no longer has visible, so it isn't dropped silently.
+    options: withStoredCodes(competency.skills.map(sk => ({ label: sk.name, value: sk.code })), skillValue),
+    sourceCategory: skillCode,
+    isSkillField: true,
+    currentValue: skillValue,
+  };
+  return [...rest, frameworkField, skillField];
+}
+
+/**
+ * Learning Path root: "Skill framework" (`competencyFramework`) and an optional "Target role"
+ * (`targetRole`, a lern role code) — the two fields lern reads for skill coverage. The role's
+ * skills then scope every Level (useSkillScope). Once a skill framework is picked it scopes the
+ * Library instead of the Curriculum, so the Curriculum fields stop being required.
+ */
+export function adaptLpCompetencyFields(
+  fields: PreparedField[],
+  competency: ICompetencyTagging,
+  meta: Record<string, unknown>,
+  ctx: IPrepareContext,
+): PreparedField[] {
+  if (competency.frameworksLoaded && competency.frameworks.length === 0) return fields;
+
+  const { field: frameworkField, selected } = skillFrameworkField(competency, meta, ctx, PATH_SKILLS_SECTION);
+  const rest = fields
+    .filter(f => f.code !== COMPETENCY_FRAMEWORK_FIELD && f.code !== TARGET_ROLE_FIELD)
+    .map(f => (selected && f.section === CURRICULUM_SECTION ? { ...f, required: false } : f));
+  const roles = competency.roles ?? [];
+  if (!selected || roles.length === 0) return [...rest, frameworkField];
+
+  const labels = ctx.competencyLabels ?? DEFAULT_COMPETENCY_LABELS;
+  const storedRole = typeof meta[TARGET_ROLE_FIELD] === 'string' ? (meta[TARGET_ROLE_FIELD] as string) : '';
+  const roleField: PreparedField = {
+    code: TARGET_ROLE_FIELD, label: labels.targetRole, inputType: 'select',
+    editable: computeEditable(TARGET_ROLE_FIELD, true, ctx), tab: 'details', section: PATH_SKILLS_SECTION,
+    placeholder: labels.noTargetRole,
+    // The role is optional, and a select can't otherwise be cleared.
+    options: [{ label: labels.noTargetRole, value: '' }, ...roles],
+    currentValue: storedRole && roles.some(r => r.value === storedRole) ? storedRole : undefined,
+  };
+  return [...rest, frameworkField, roleField];
+}
+
+function withStoredCodes(
+  options: Array<{ label: string; value: string }>,
+  values: string[],
+): Array<{ label: string; value: string }> {
+  const have = new Set(options.map(o => o.value));
+  return [...options, ...values.filter(v => !have.has(v)).map(v => ({ label: v, value: v }))];
 }
 
 // ----- Editability (mirrors Angular ifFieldIsEditable) -----------------------
@@ -540,10 +706,13 @@ function resolveFwOptions(
   fw: IFrameworkDetails,
   nodeMetadata: Record<string, unknown>,
   fieldsByCode: Map<string, Record<string, unknown>>,
+  useCode = false,
 ): Array<{ label: string; value: string }> | undefined {
   const useIdentifier = usesIdentifier(code, field);
   const preferTarget = prefersTargetFramework(code, field);
-  const fromTerm = (t: ITerm) => ({ label: t.name, value: useIdentifier ? t.identifier : t.name });
+  const fromTerm = (t: ITerm) => ({
+    label: t.name, value: useCode ? t.code : useIdentifier ? t.identifier : t.name,
+  });
 
   const depends = field.depends as string[] | undefined;
 
@@ -649,14 +818,18 @@ function adaptFrameworkFields(
   });
 
   const existingCodes = new Set(kept.map(f => f.code));
+  const skillCode = resolveFormSkillCategory(fw)?.code;
   const dynamic: PreparedField[] = [];
   for (const cat of fw.organisationFramework?.categories ?? []) {
     if (existingCodes.has(cat.code)) continue;
+    // Skill category: saved as term codes (see resolveFormSkillCategory).
+    const isSkill = cat.code === skillCode;
     dynamic.push({
       code: cat.code, label: cat.name, inputType: 'multiselect',
       editable: true, tab: 'details', section: 'Organisation Framework Terms',
-      options: (cat.terms ?? []).map(t => ({ label: t.name, value: t.name })),
-      currentValue: cv(meta, cat.code, 'multiselect'),
+      ...(isSkill ? { isSkillField: true } : {}),
+      options: (cat.terms ?? []).map(t => ({ label: t.name, value: isSkill ? t.code : t.name })),
+      currentValue: isSkill ? toSkillCodes(meta[cat.code], cat.terms) : cv(meta, cat.code, 'multiselect'),
     });
   }
   if (!dynamic.length) return kept;
@@ -736,6 +909,19 @@ function adaptLpCurriculumFields(
       frameworkField,
       ...result.slice(frameworkFieldIndex),
     ];
+  }
+
+  // Until the Curriculum (framework) selector itself has a value, its
+  // category fields (Industry/Domain/... below) have nothing to cascade
+  // from — rendering them anyway (all empty, all marked required) makes it
+  // look like the author already owes fields tied to a Curriculum they
+  // haven't chosen yet. `fw.organisationFramework` can already be resolved
+  // at this point (e.g. a channel default used to prime term lookups)
+  // even though nothing has been explicitly picked/saved, so gate on the
+  // selector's own currentValue, not on categories.length.
+  const frameworkSelected = !!cv(meta, 'framework', 'select');
+  if (!frameworkSelected) {
+    return result.filter(f => f.code === 'framework' || !categoryCodeOf(f));
   }
 
   const existingCodes = new Set(result.map(f => f.code));

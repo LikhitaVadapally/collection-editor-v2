@@ -1,75 +1,24 @@
-import { readCourseHierarchy } from '../api/hierarchy';
+import { readContent } from '../api/hierarchy';
 import type { INode } from '../types/editor';
+import type { ITerm } from '../types/framework';
+import { skillLabel, toSkillCodes } from './skillTerms';
+// lpCompetency imports isAssessmentLevel from here; the cycle is safe because both sides only
+// call each other's functions at run time, never at module load.
+import { courseSkills, coursesOutsideRole, roleSkillsNotTaught, skillsOutsideRole } from './lpCompetency';
 
-export interface HierarchyLeafLike {
-  objectType?: string;
-  mimeType?: string;
-  children?: HierarchyLeafLike[];
-}
-
-const QUML_QUESTIONSET_MIMETYPE = 'application/vnd.sunbird.questionset';
+export const EVALUATION_COURSE_CATEGORY = 'Evaluation Course';
 
 /**
- * True iff the course has at least one leaf and every leaf is a QuML
- * QuestionSet — legacy ECML assessment resources
- * (application/vnd.ekstep.ecml-archive) do NOT qualify even though they're
- * historically labelled "assessment" content. An empty course (no leaves at
- * all) is not an assessment course.
+ * A course qualifies for the Prior/Outcome Assessment slots and a Level
+ * Exam only by being explicitly authored under the Evaluation Course
+ * primaryCategory (whose own profile restricts its content to Question
+ * Sets/Course Assessment — see evaluationCourseProfile) — never by
+ * inspecting its content shape. This is a synchronous, no-network check:
+ * every course node (from a search result or a loaded hierarchy) already
+ * carries its own primaryCategory.
  */
-export function isAssessmentCourse(course: HierarchyLeafLike): boolean {
-  let hasLeaf = false;
-  let allQuestionSets = true;
-
-  function walk(nodes: HierarchyLeafLike[]) {
-    for (const node of nodes) {
-      const children = node.children ?? [];
-      if (children.length > 0) {
-        walk(children);
-        continue;
-      }
-      hasLeaf = true;
-      const isQuml = node.objectType === 'QuestionSet' && node.mimeType === QUML_QUESTIONSET_MIMETYPE;
-      if (!isQuml) allQuestionSets = false;
-    }
-  }
-
-  walk(course.children ?? []);
-  return hasLeaf && allQuestionSets;
-}
-
-export interface AssessmentCourseInfo {
-  qualifies: boolean;
-  /** The course's full metadata from its own hierarchy read (children stripped).
-   *  Needed because composite-search results only carry the LP framework's
-   *  skill field — a course tagged under a different framework (e.g. USF)
-   *  would otherwise land in the tree without its framework or skill tags. */
-  meta: Record<string, unknown>;
-}
-
-// Per-session cache — the check requires a full course-hierarchy read, so
-// avoid re-fetching for a course already validated (e.g. re-opening the same
-// pre/post slot picker, or the Phase 5 publish-time re-check).
-const assessmentCourseCache = new Map<string, AssessmentCourseInfo>();
-
-export async function getAssessmentCourseInfo(courseId: string): Promise<AssessmentCourseInfo> {
-  const cached = assessmentCourseCache.get(courseId);
-  if (cached) return cached;
-  const course = await readCourseHierarchy(courseId);
-  const { children: _children, ...meta } = (course ?? {}) as Record<string, unknown>;
-  const info: AssessmentCourseInfo = {
-    qualifies: isAssessmentCourse(course as HierarchyLeafLike),
-    meta,
-  };
-  assessmentCourseCache.set(courseId, info);
-  return info;
-}
-
-export async function checkAssessmentCourse(courseId: string): Promise<boolean> {
-  return (await getAssessmentCourseInfo(courseId)).qualifies;
-}
-
-export function clearAssessmentCourseCache(): void {
-  assessmentCourseCache.clear();
+export function isEvaluationCourse(course: { primaryCategory?: string } | undefined): boolean {
+  return course?.primaryCategory === EVALUATION_COURSE_CATEGORY;
 }
 
 /**
@@ -80,39 +29,23 @@ export function clearAssessmentCourseCache(): void {
  *    leaves, so re-flatten them;
  *  - the isAssessmentCourse flag is local-only (stripped from saves), so
  *    without it no Level is recognized as a pre/post slot and "Skills
- *    covered"/slot rules read the path as having no assessments. Recompute
- *    it from the course's expanded subtree when the read included one, else
- *    (single-course first/last Levels only) via a checkAssessmentCourse read.
+ *    covered"/slot rules read the path as having no assessments. Recomputed
+ *    from the course's OWN primaryCategory — always present on the loaded
+ *    node, no network read needed.
  */
-export async function normalizeLearningPathTree(root: INode): Promise<INode> {
-  const levels = root.children ?? [];
-  const normalized: INode[] = [];
-  for (let i = 0; i < levels.length; i++) {
-    const level = levels[i];
-    const children = level.children ?? [];
-    const courses: INode[] = [];
-    for (const child of children) {
-      let flagged = !!child.metadata?.['isAssessmentCourse'];
-      if (!flagged) {
-        if ((child.children ?? []).length > 0) {
-          flagged = isAssessmentCourse(child as HierarchyLeafLike);
-        } else if (children.length === 1 && (i === 0 || i === levels.length - 1)) {
-          try {
-            flagged = await checkAssessmentCourse(child.identifier);
-          } catch (e) {
-            console.error('[lpStructure] assessment-course check failed on load:', e);
-          }
-        }
-      }
-      courses.push({
+export function normalizeLearningPathTree(root: INode): INode {
+  const normalized = (root.children ?? []).map((level) => ({
+    ...level,
+    children: (level.children ?? []).map((child) => {
+      const flagged = !!child.metadata?.['isAssessmentCourse'] || isEvaluationCourse(child.metadata as { primaryCategory?: string } | undefined);
+      return {
         ...child,
         isFolder: false,
         children: [],
         metadata: { ...(child.metadata ?? {}), ...(flagged ? { isAssessmentCourse: true } : {}) },
-      });
-    }
-    normalized.push({ ...level, children: courses });
-  }
+      };
+    }),
+  }));
   return { ...root, children: normalized };
 }
 
@@ -130,6 +63,21 @@ export type LevelRole = 'pre' | 'post' | 'levelAssessment' | 'content';
 export function isAssessmentLevel(level: INode | undefined): boolean {
   const children = level?.children ?? [];
   return children.length === 1 && !!children[0]?.metadata?.['isAssessmentCourse'];
+}
+
+/** The Prior Assessment course: the one course of the first Level, when that is an assessment Level. */
+export function getPriorAssessmentCourse(root: INode | undefined): INode | undefined {
+  const preLevel = root?.children?.[0];
+  return isAssessmentLevel(preLevel) ? preLevel?.children?.[0] : undefined;
+}
+
+/** The at-most-one Level Exam course linked directly to a content Level, if
+ *  any — canAddCourseToLevel already caps this at one. Unlike
+ *  isAssessmentLevel, doesn't require it to be the Level's ONLY child (a
+ *  Level Exam course sits alongside however many regular courses that
+ *  Level also has). */
+export function getLevelExamCourse(level: INode | undefined): INode | undefined {
+  return (level?.children ?? []).find((c) => !!c.metadata?.['isAssessmentCourse']);
 }
 
 /**
@@ -202,6 +150,25 @@ export function isPrePostSlot(levels: INode[], level: INode | undefined): boolea
 }
 
 /**
+ * True iff `levelNode` sits at index 0 or the last index among root's
+ * Levels AND currently has no courses at all — i.e. adding a single
+ * QuestionSet-only course here next would leave it indistinguishable from
+ * a genuine Prior/Outcome Assessment slot (isAssessmentLevel: exactly one
+ * course, and that one flagged isAssessmentCourse — there's no separate
+ * marker recording *why* a Level ended up in that shape). A Level anywhere
+ * else, or one that already has ≥1 course, never hits this ambiguity — a
+ * second course makes children.length !== 1, so isAssessmentLevel can't
+ * match regardless of shape (this is also why a Level Exam Course paired
+ * with other regular content in the same Level is unaffected: only a
+ * Level reduced to just the one QuestionSet-only course is at risk).
+ */
+export function wouldBecomeAmbiguousSlot(rootLevels: INode[], levelNode: INode): boolean {
+  const isFirstOrLast = rootLevels[0]?.id === levelNode.id
+    || rootLevels[rootLevels.length - 1]?.id === levelNode.id;
+  return isFirstOrLast && (levelNode.children ?? []).length === 0;
+}
+
+/**
  * Which pre/post assessment slot (if any) is open to receive a newly-linked
  * assessment course, given root's current Level children. Pre is checked
  * first, so a lone empty path always fills "pre" before "post" — matching
@@ -221,6 +188,13 @@ export function resolveOpenAssessmentSlot(levels: INode[]): 'pre' | 'post' | nul
  * content Levels between them. Simulates the same splice-based move
  * `reorderInParent` performs and checks the pinned Levels didn't shift,
  * rather than hand-deriving index-shift arithmetic.
+ *
+ * Also blocks moving a content Level (one that ISN'T already a pinned pre/
+ * post slot) into index 0 or the last index if it would land there already
+ * shaped like one (isAssessmentLevel — exactly one course, flagged) — e.g. a
+ * content Level whose only remaining course is its Level Exam course. Same
+ * ambiguity wouldBecomeAmbiguousSlot guards on add; without this, reordering
+ * could produce the identical shape without ever going through that check.
  */
 export function canReorderLevel(levels: INode[], fromIndex: number, toIndex: number): boolean {
   if (fromIndex < 0 || fromIndex >= levels.length) return false; // fail closed — nothing to move
@@ -228,7 +202,6 @@ export function canReorderLevel(levels: INode[], fromIndex: number, toIndex: num
   const postLevel = levels.length > 1 && isAssessmentLevel(levels[levels.length - 1])
     ? levels[levels.length - 1]
     : null;
-  if (!preLevel && !postLevel) return true;
 
   const simulated = [...levels];
   const [moved] = simulated.splice(fromIndex, 1);
@@ -236,6 +209,8 @@ export function canReorderLevel(levels: INode[], fromIndex: number, toIndex: num
 
   if (preLevel && simulated[0] !== preLevel) return false;
   if (postLevel && simulated[simulated.length - 1] !== postLevel) return false;
+  if (!preLevel && isAssessmentLevel(simulated[0])) return false;
+  if (!postLevel && simulated.length > 1 && isAssessmentLevel(simulated[simulated.length - 1])) return false;
   return true;
 }
 
@@ -293,15 +268,6 @@ export function hasExplicitCurriculum(
 }
 
 /**
- * "Skills covered" (root summary, Phase 4): the union of skills tagged
- * across the Prior Assessment, each Level's *selected* skills, and the
- * Outcome Assessment — never skills scraped from linked courses' content.
- * Both assessment Levels (their course's tags) and content Levels (their
- * own selection) read the SAME resolved skillCategoryCode metadata field —
- * never the reserved Sunbird `competencies` field, whose platform schema
- * expects competency-ontology objects, not plain framework-term strings.
- */
-/**
  * "Path shape" (root summary, Phase 4): level count excludes the pre/post
  * assessment slots (design: "Neither counts as a level"); course count
  * includes every linked course, assessment courses included.
@@ -317,18 +283,52 @@ export function computePathShape(root: INode | undefined): { levelCount: number;
   return { levelCount, courseCount };
 }
 
-export function computeSkillsCovered(root: INode | undefined, skillCategoryCode: string | undefined): string[] {
+/**
+ * "Skills covered" (root summary, Phase 4): the union of skills tagged
+ * across the Prior Assessment, each Level's *selected* skills, and the
+ * Outcome Assessment — never skills scraped from linked courses' content.
+ * Both assessment Levels (their course's tags) and content Levels (their
+ * own selection) read the SAME resolved skillCategoryCode metadata field —
+ * never the reserved Sunbird `competencies` field, whose platform schema
+ * expects competency-ontology objects, not plain framework-term strings.
+ * Returned as term codes (legacy name tags normalised via `skillTerms`) so a
+ * skill tagged by name in one place and by code in another counts once.
+ */
+export function computeSkillsCovered(
+  root: INode | undefined,
+  skillCategoryCode: string | undefined,
+  skillTerms: ITerm[] = [],
+): string[] {
   if (!root || !skillCategoryCode) return [];
   const covered = new Set<string>();
   const levels = root.children ?? [];
   levels.forEach((lvl, idx) => {
     if (isPrePostSlotAtIndex(levels, idx)) {
-      toStringArray(lvl.children![0].metadata?.[skillCategoryCode]).forEach((s) => covered.add(s));
+      toSkillCodes(lvl.children![0].metadata?.[skillCategoryCode], skillTerms).forEach((s) => covered.add(s));
     } else {
-      toStringArray(lvl.metadata?.[skillCategoryCode]).forEach((s) => covered.add(s));
+      computeLevelSkills(lvl, skillCategoryCode, skillTerms).forEach((s) => covered.add(s));
     }
   });
   return Array.from(covered);
+}
+
+/**
+ * A content Level's skills: everything its regular courses teach (the Level Exam course tests
+ * skills, it doesn't add any). Worked out from the courses, never picked by hand, so a Level's
+ * skills can't disagree with what it actually teaches. As term codes.
+ */
+export function computeLevelSkills(
+  level: INode | undefined,
+  skillCategoryCode: string | undefined,
+  skillTerms: ITerm[] = [],
+): string[] {
+  if (!level || !skillCategoryCode) return [];
+  const skills = new Set<string>();
+  for (const course of level.children ?? []) {
+    if (course.metadata?.['isAssessmentCourse']) continue;
+    toSkillCodes(course.metadata?.[skillCategoryCode], skillTerms).forEach((sk) => skills.add(sk));
+  }
+  return Array.from(skills);
 }
 
 /**
@@ -342,15 +342,21 @@ export function computeSkillsCovered(root: INode | undefined, skillCategoryCode:
  * actually covers — a Level's own selection (or the Prior/Outcome
  * Assessment's course tags) stays the single source of truth; this is a
  * read-through mirror onto root, never the other way around. Compares
- * order-insensitively so re-syncing an unchanged set doesn't loop.
+ * order-insensitively so re-syncing an unchanged set doesn't loop. The
+ * stored value is compared RAW (not normalised), so a root still holding
+ * legacy skill names is rewritten once with codes.
  */
 export function resolveSkillsCoveredForSync(
   root: INode | undefined,
   skillCategoryCode: string | undefined,
   treeCache: Record<string, Record<string, unknown>>,
+  skillTerms: ITerm[] = [],
+  roleSkills: string[] = [],
 ): string[] | null {
   if (!root || !skillCategoryCode) return null;
-  const covered = computeSkillsCovered(root, skillCategoryCode);
+  // With a target role the path teaches exactly the role (send for review enforces it), so the
+  // path's own skills — what lern credits on completion — are the role's skills.
+  const covered = roleSkills.length ? [...roleSkills] : computeSkillsCovered(root, skillCategoryCode, skillTerms);
   const stored = (treeCache[root.id]?.[skillCategoryCode] ?? root.metadata?.[skillCategoryCode]) as
     string[] | string | undefined;
   const storedArray = toStringArray(stored);
@@ -372,37 +378,14 @@ export function findLevelsWithOutOfScopeSkills(
   root: INode | undefined,
   skillCategoryCode: string | undefined,
   scope: string[],
+  skillTerms: ITerm[] = [],
 ): INode[] {
   if (!root || !skillCategoryCode || scope.length === 0) return [];
   const levels = root.children ?? [];
   return levels.filter((lvl, idx) => {
     if (isPrePostSlotAtIndex(levels, idx)) return false;
-    const skills = toStringArray(lvl.metadata?.[skillCategoryCode]);
-    return skills.some((s) => !scope.includes(s));
+    return computeLevelSkills(lvl, skillCategoryCode, skillTerms).some((s) => !scope.includes(s));
   });
-}
-
-/**
- * Which of a content Level's SELECTED skills currently have zero linked
- * course tagged with them. computeSkillsCovered (and the root "Skills
- * covered" summary) reads only the Level's own selection — it has no idea
- * whether any course under that Level actually carries a given skill tag,
- * so a Level can claim to cover a skill that nothing linked to it teaches.
- * Courses missing a skill tag entirely are already caught separately by
- * validateLearningPathStructure's courseMissingSkillTag rule; this is about
- * the Level's selection vs. what its courses are ACTUALLY tagged with.
- */
-export function computeUncoveredSkills(
-  level: INode | undefined,
-  selectedSkills: string[],
-  skillCategoryCode: string | undefined,
-): string[] {
-  if (!level || !skillCategoryCode || selectedSkills.length === 0) return [];
-  const covered = new Set<string>();
-  for (const course of level.children ?? []) {
-    toStringArray(course.metadata?.[skillCategoryCode]).forEach((s) => covered.add(s));
-  }
-  return selectedSkills.filter((s) => !covered.has(s));
 }
 
 // ---------------------------------------------------------------------------
@@ -437,13 +420,19 @@ export const REQUIRES_PRIOR_POLICIES = new Set(['adaptive']);
  * linked course carries a skill tag; no duplicate course across the path.
  * `skillScope` empty means "no scope constraint yet" (matches
  * useSkillScope's manual-fallback catalog, not an empty scope).
+ * With a target role (`roleSkills` non-empty) the path must teach every one
+ * of the role's skills, and only those: each role skill is taught by some
+ * regular course, and no regular course teaches a skill outside the role.
  */
 export function validateLearningPathStructure(
   root: INode | undefined,
   skillCategoryCode: string | undefined,
   skillScope: string[],
   treeCache: Record<string, Record<string, unknown>> = {},
+  skillTerms: ITerm[] = [],
+  roleSkills: string[] = [],
 ): LpValidationIssue[] {
+  const labels = (codes: string[]) => codes.map((c) => skillLabel(c, skillTerms)).join(', ');
   const issues: LpValidationIssue[] = [];
   if (!root) return issues;
 
@@ -472,9 +461,14 @@ export function validateLearningPathStructure(
   ([[preLevel, 'Prior Assessment'], [postLevel, 'Outcome Assessment']] as const).forEach(([lvl, label]) => {
     if (!lvl) return;
     const children = lvl.children ?? [];
-    const hasAssessmentCourse = children.some((c) => !!c.metadata?.['isAssessmentCourse']);
-    if (!hasAssessmentCourse) return;
-    if (children.length !== 1 || !children[0]?.metadata?.['isAssessmentCourse']) {
+    const assessmentChildren = children.filter((c) => !!c.metadata?.['isAssessmentCourse']);
+    if (assessmentChildren.length === 0) return; // no assessment course at all — an ordinary content Level, not this slot
+    // Any regular (non-assessment) sibling means this is a content Level with
+    // a Level Exam course, not a broken Prior/Outcome slot — a Level Exam
+    // course legitimately coexists with regular content at any position,
+    // first/last included (see wouldBecomeAmbiguousSlot's own doc).
+    if (assessmentChildren.length < children.length) return;
+    if (children.length !== 1) {
       issues.push({ code: 'slotNotPure', nodeId: lvl.id, message: `${label} must contain exactly one question-set-only course.` });
     }
   });
@@ -497,31 +491,14 @@ export function validateLearningPathStructure(
     if (isEmpty) {
       issues.push({ code: 'emptyLevel', nodeId: lvl.id, message: `"${lvl.name}" has no courses yet.` });
     }
-    const skills = skillCategoryCode ? toStringArray(lvl.metadata?.[skillCategoryCode]) : [];
-    if (skills.length === 0) {
-      // An empty Level's "no courses yet" above already covers this — the
-      // less specific "needs a skill selected" would be redundant noise.
-      if (!isEmpty) {
-        issues.push({ code: 'levelMissingSkills', nodeId: lvl.id, message: `"${lvl.name}" needs at least one skill selected.` });
-      }
-    } else {
-      if (skillScope.length > 0) {
-        const outOfScope = skills.filter((s) => !skillScope.includes(s));
-        if (outOfScope.length > 0) {
-          issues.push({
-            code: 'levelSkillsOutOfScope', nodeId: lvl.id,
-            message: `"${lvl.name}" has skills outside the current scope: ${outOfScope.join(', ')}.`,
-          });
-        }
-      }
-      // Independent of scope, and runs even when isEmpty (every selected
-      // skill is trivially uncovered with zero courses) — naming exactly
-      // which skills still need a covering course, not just "no courses yet."
-      const uncovered = computeUncoveredSkills(lvl, skills, skillCategoryCode);
-      if (uncovered.length > 0) {
+    // A Level's skills come from its courses (computeLevelSkills). Without a role they must stay
+    // within the Prior Assessment's skills; with one, courseOutsideRole below covers it.
+    if (!roleSkills.length && skillScope.length > 0) {
+      const outOfScope = computeLevelSkills(lvl, skillCategoryCode, skillTerms).filter((s) => !skillScope.includes(s));
+      if (outOfScope.length > 0) {
         issues.push({
-          code: 'levelSkillsUncovered', nodeId: lvl.id,
-          message: `"${lvl.name}" has no course covering: ${uncovered.join(', ')}.`,
+          code: 'levelSkillsOutOfScope', nodeId: lvl.id,
+          message: `"${lvl.name}" has courses teaching skills outside the Prior Assessment: ${labels(outOfScope)}.`,
         });
       }
     }
@@ -534,15 +511,34 @@ export function validateLearningPathStructure(
     }
   }
 
+  if (roleSkills.length > 0) {
+    for (const course of coursesOutsideRole(root, roleSkills, skillCategoryCode, skillTerms)) {
+      const outside = skillsOutsideRole(courseSkills(course, skillCategoryCode, skillTerms), roleSkills);
+      issues.push({
+        code: 'courseOutsideRole', nodeId: course.id,
+        message: `"${course.name}" teaches skills outside the target role: ${labels(outside)}. Remove it from the path.`,
+      });
+    }
+    const notTaught = roleSkillsNotTaught(root, roleSkills, skillCategoryCode, skillTerms);
+    if (notTaught.length > 0) {
+      issues.push({
+        code: 'roleSkillsNotTaught',
+        message: `This path must teach every skill of the target role. Not taught yet: ${labels(notTaught)}.`,
+      });
+    }
+  }
+
   return issues;
 }
 
 /**
- * Re-verifies the pre/post assessment courses are STILL question-set-only at
- * publish time (Phase 1 item 6 / Phase 5: "the course may have changed since
- * it was linked"). Separate from validateLearningPathStructure because it
- * requires a network read; callers should run it alongside the sync checks,
- * not instead of them.
+ * Re-verifies the pre/post assessment courses are STILL categorized
+ * Evaluation Course at publish time — an author could re-tag a linked
+ * course's category after it was added to the path. A lightweight
+ * collection read (not a hierarchy walk — qualification is a single
+ * metadata field now) suffices. Separate from validateLearningPathStructure
+ * because it requires a network read; callers should run it alongside the
+ * sync checks, not instead of them.
  */
 export async function revalidateAssessmentSlots(root: INode | undefined): Promise<LpValidationIssue[]> {
   const issues: LpValidationIssue[] = [];
@@ -553,11 +549,14 @@ export async function revalidateAssessmentSlots(root: INode | undefined): Promis
   for (const [lvl, label] of ([[preLevel, 'Prior Assessment'], [postLevel, 'Outcome Assessment']] as const)) {
     if (!lvl || !isAssessmentLevel(lvl)) continue;
     const courseId = lvl.children![0].id;
-    const stillQualifies = await checkAssessmentCourse(courseId);
-    if (!stillQualifies) {
+    // A linked Course is a Collection object — /action/content/v3/read
+    // (fetchContentDetails) 404s on it; readContent's collection/v1/read
+    // is the endpoint that actually resolves Collections.
+    const current = await readContent(courseId) as { primaryCategory?: string } | undefined;
+    if (!isEvaluationCourse(current)) {
       issues.push({
         code: 'slotCourseChanged', nodeId: lvl.id,
-        message: `${label}'s course is no longer question-set-only — pick a different course.`,
+        message: `${label}'s course is no longer an Evaluation Course — pick a different course.`,
       });
     }
   }
