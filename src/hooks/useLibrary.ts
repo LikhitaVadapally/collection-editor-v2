@@ -77,9 +77,9 @@ export function courseLibraryHint(course: { isCourse: boolean; ready: boolean })
  * to Evaluation Course specifically while picking the Prior/Outcome slot or
  * a Level Exam course (isPickingEvaluationCourse) — a course can only ever
  * fill those roles by being authored under that category (see
- * isEvaluationCourse). Without a target role, filling the pre/post assessment
+ * isEvaluationCourse). Without required skills (a target role's or picked), filling the pre/post assessment
  * slot has no skill constraint (the prior assessment *defines* the skill
- * scope, so it can't be filtered by it); with one, it must test the role's
+ * scope, so it can't be filtered by it); with them, it must test those
  * skills. Any other pick, a Level Exam course included, is narrowed to the
  * path's skill scope (`browseSkillValues`) once there is one.
  *
@@ -100,7 +100,7 @@ export function buildLpLibraryFilters(
   if (competency) {
     // Skill codes only mean something inside their own competency framework.
     filters[COMPETENCY_FRAMEWORK_FIELD] = [competency.frameworkId];
-    // The Prior/Outcome Assessment must test the target role's skills.
+    // The Prior/Outcome Assessment must test the path's required skills (target role or picked).
     if (activeAssessmentSlot && competency.roleSkillValues.length && skillCategoryCode) {
       filters[skillCategoryCode] = competency.roleSkillValues;
       return filters;
@@ -167,16 +167,17 @@ export function computeLibraryEmptyReason(
 
 /**
  * Skills the LP Library browses for: the path's skill scope (useSkillScope) — the target role's
- * skills, else the Prior Assessment's. A Level's skills are worked out from its courses, so they
- * never narrow the Library. With no role and no Prior Assessment nothing narrows it (`manual`).
+ * skills, else the skills picked for the path, else the Prior Assessment's. A Level's skills are
+ * worked out from its courses, so they never narrow the Library. With none of those, nothing
+ * narrows it (`manual`).
  */
 export function resolveBrowseSkills(scope: ISkillScope): string[] {
   return scope.source === 'manual' ? [] : scope.scope;
 }
 
 /**
- * LP profile: the competency scope of the search, with the role's skills as search values (codes
- * and names) so courses tagged with legacy names match. None without a usable skill framework.
+ * LP profile: the competency scope of the search, with the path's required skills (the target
+ * role's, or those picked for the path) as search values (codes and names) so courses tagged with legacy names match. None without a usable skill framework.
  */
 export function lpCompetencyScope(
   frameworkId: string | undefined,
@@ -293,7 +294,7 @@ export function useLibrary() {
   const searchTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const lp = useLpCompetency();
   const competency = editorProfile.competencyScoped
-    ? lpCompetencyScope(lp.frameworkId, lp.roleSkills, lp.terms)
+    ? lpCompetencyScope(lp.frameworkId, lp.requiredSkills, lp.terms)
     : undefined;
   const course = useCourseCompetency();
   // Course with skills: the main list is narrowed to them, and the rest sits in "Other content".

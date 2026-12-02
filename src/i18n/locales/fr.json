@@ -112,7 +112,9 @@
     "skills": "Compétences",
     "selectSkills": "Sélectionnez des compétences",
     "targetRole": "Rôle cible (facultatif)",
-    "noTargetRole": "Aucun rôle cible"
+    "noTargetRole": "Aucun rôle cible",
+    "pathSkills": "Compétences enseignées par ce parcours",
+    "selectPathSkills": "Sélectionner des compétences"
   },
   "appIconField": {
     "requiredError": "{field} est requis",
@@ -585,6 +587,10 @@
     "roleSkillTaughtSuffix": "✓",
     "roleSkillNotTaughtTitle": "Aucun cours de ce parcours n'enseigne encore cette compétence",
     "roleSkillTaughtTitle": "Un cours de ce parcours enseigne cette compétence",
+    "courseOutsidePathSkillsBadge": "Enseigne des compétences hors de celles de ce parcours",
+    "priorAssessmentMissingPathSkills": "L'évaluation préalable ne teste pas ces compétences du parcours : {skills}",
+    "pathSkillsCoveredDescription": "Les compétences choisies pour ce parcours. Les apprenants les obtiennent en terminant le parcours. Chacune doit être enseignée par un cours avant que le parcours puisse être soumis à révision.",
+    "pathSkillsClearedForRoleToast": "Rôle cible choisi : le parcours enseigne désormais les compétences du rôle, les compétences choisies ont donc été effacées.",
     "levelSkillsFromCoursesNote": "Déduites des cours de ce niveau. Ajoutez ou retirez des cours pour les modifier.",
     "levelSkillsEmpty": "Aucune compétence pour l'instant — ajoutez un cours à ce niveau.",
     "levelSkillsOutsidePrior": "Ces compétences ne sont pas évaluées par l'évaluation préalable : {skills}. Retirez le cours qui les enseigne."

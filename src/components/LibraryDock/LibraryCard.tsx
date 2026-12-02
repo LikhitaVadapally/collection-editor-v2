@@ -42,13 +42,13 @@ export const LibraryCard: React.FC<LibraryCardProps> = ({
 
   const competencyScoped = useEditorStore(s => s.editorProfile.competencyScoped);
   const skillCategory = useSkillCategory();
-  const { roleSkills } = useLpCompetency();
+  const { requiredSkills } = useLpCompetency();
   const course = useCourseCompetency();
   const itemFields = item as unknown as Record<string, unknown>;
-  // A path's library: the course's skills, the target role's first. A Course's library: the item's
+  // A path's library: the course's skills, the path's required skills (target role or picked) first. A Course's library: the item's
   // skills in the course's own framework, the course's skills first.
   const tags: ISkillTag[] = competencyScoped
-    ? (skillCategory ? skillTags(itemFields[skillCategory.code], roleSkills, skillCategory.terms) : [])
+    ? (skillCategory ? skillTags(itemFields[skillCategory.code], requiredSkills, skillCategory.terms) : [])
     : courseSkillTags(itemFields, course);
 
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({

@@ -112,7 +112,9 @@
     "skills": "Skills",
     "selectSkills": "Select skills",
     "targetRole": "Target role (optional)",
-    "noTargetRole": "No target role"
+    "noTargetRole": "No target role",
+    "pathSkills": "Skills this path teaches",
+    "selectPathSkills": "Select skills"
   },
   "appIconField": {
     "requiredError": "{field} is required",
@@ -585,6 +587,10 @@
     "roleSkillTaughtSuffix": "✓",
     "roleSkillNotTaughtTitle": "No course in this path teaches this skill yet",
     "roleSkillTaughtTitle": "A course in this path teaches this skill",
+    "courseOutsidePathSkillsBadge": "Teaches skills outside this path's skills",
+    "priorAssessmentMissingPathSkills": "The Prior Assessment doesn't test these path skills: {skills}",
+    "pathSkillsCoveredDescription": "The skills picked for this path. Learners get them when they finish the path. Every one must be taught by a course before the path can be sent for review.",
+    "pathSkillsClearedForRoleToast": "Target role chosen: the path now teaches the role's skills, so the skills picked for it were cleared.",
     "levelSkillsFromCoursesNote": "Worked out from the courses in this level. Add or remove courses to change them.",
     "levelSkillsEmpty": "No skills yet — add a course to this level.",
     "levelSkillsOutsidePrior": "These skills aren't tested by the Prior Assessment: {skills}. Remove the course that teaches them."

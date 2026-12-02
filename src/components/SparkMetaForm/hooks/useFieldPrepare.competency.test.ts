@@ -139,4 +139,51 @@ describe('adaptLpCompetencyFields', () => {
     const fields = adaptLpCompetencyFields([], { ...lp, roles: [] }, { competencyFramework: 'fw_health' }, {});
     expect(find(fields, 'targetRole')).toBeUndefined();
   });
+
+  describe('Skills this path teaches (targetSkills)', () => {
+    it("offers the framework's skills, as codes, while no role is chosen", () => {
+      const fields = adaptLpCompetencyFields([], lp, {
+        competencyFramework: 'fw_health', targetSkills: ['Hand hygiene'],
+      }, {});
+      const skills = find(fields, 'targetSkills');
+      expect(skills).toMatchObject({
+        label: 'Skills this path teaches', inputType: 'multiselect', section: 'Path skills', isSkillField: true,
+      });
+      expect(skills?.options).toEqual([
+        { label: 'Hand hygiene', value: 'hand-hygiene' },
+        { label: 'PPE use', value: 'ppe-use' },
+      ]);
+      // A legacy name is normalised to its code.
+      expect(skills?.currentValue).toEqual(['hand-hygiene']);
+      expect(fields.map(f => f.code)).toEqual(['competencyFramework', 'targetRole', 'targetSkills']);
+    });
+
+    it('is hidden once a role is chosen, even a role the framework no longer lists', () => {
+      expect(find(adaptLpCompetencyFields([], lp, { competencyFramework: 'fw_health', targetRole: 'icu-nurse' }, {}), 'targetSkills'))
+        .toBeUndefined();
+      expect(find(adaptLpCompetencyFields([], lp, { competencyFramework: 'fw_health', targetRole: 'gone' }, {}), 'targetSkills'))
+        .toBeUndefined();
+    });
+
+    it('is shown when the framework has no roles', () => {
+      const fields = adaptLpCompetencyFields([], { ...lp, roles: [] }, { competencyFramework: 'fw_health' }, {});
+      expect(fields.map(f => f.code)).toEqual(['competencyFramework', 'targetSkills']);
+    });
+
+    it('is absent until a framework is picked, or while its skills are loading', () => {
+      expect(find(adaptLpCompetencyFields([], lp, {}, {}), 'targetSkills')).toBeUndefined();
+      expect(find(adaptLpCompetencyFields([], { ...lp, skills: [] }, { competencyFramework: 'fw_health' }, {}), 'targetSkills'))
+        .toBeUndefined();
+    });
+
+    it("drops a stored skill the framework doesn't have", () => {
+      const fields = adaptLpCompetencyFields([], lp, { competencyFramework: 'fw_health', targetSkills: ['ppe-use', 'gone'] }, {});
+      expect(find(fields, 'targetSkills')?.currentValue).toEqual(['ppe-use']);
+    });
+
+    it('follows review-mode editability like the other fields', () => {
+      const ctx = { editorMode: 'review', editableFields: { review: [] } };
+      expect(find(adaptLpCompetencyFields([], lp, { competencyFramework: 'fw_health' }, ctx), 'targetSkills')?.editable).toBe(false);
+    });
+  });
 });

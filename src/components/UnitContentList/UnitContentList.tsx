@@ -58,12 +58,14 @@ export const UnitContentList: React.FC<UnitContentListProps> = ({ editorMode, is
   // Without a role, a Level's skills must stay within the Prior Assessment's (send for review
   // enforces it); with one, the course flag below says which course is outside the role.
   const outOfScopeSkills = source === 'prior' ? levelSkills.filter(s => !scope.includes(s)) : [];
-  const { roleSkills } = useLpCompetency();
-  const notTaughtRoleSkills = isLpRoot ? roleSkillsNotTaught(treeData[0], roleSkills, skillCategory?.code, skillTerms) : [];
-  // Prior Assessment linked but not testing every role skill (the role decides the path's skills).
+  // A target role's skills, or the skills picked for the path: either way the path must teach exactly these.
+  const { requiredSkills, requiredBy } = useLpCompetency();
+  const byRole = requiredBy === 'role';
+  const notTaughtRoleSkills = isLpRoot ? roleSkillsNotTaught(treeData[0], requiredSkills, skillCategory?.code, skillTerms) : [];
+  // Prior Assessment linked but not testing every required skill (they decide the path's skills).
   const priorCourse = isLpRoot ? getPriorAssessmentCourse(treeData[0]) : undefined;
-  const priorMissingRoleSkills = priorCourse && roleSkills.length
-    ? roleSkills.filter(s => !courseSkills(priorCourse, skillCategory?.code, skillTerms).includes(s)) : [];
+  const priorMissingRoleSkills = priorCourse && requiredSkills.length
+    ? requiredSkills.filter(s => !courseSkills(priorCourse, skillCategory?.code, skillTerms).includes(s)) : [];
   const skillsCovered = isLpRoot ? computeSkillsCovered(treeData[0], skillCategory?.code, skillTerms) : [];
   const sensors = useSensors(
     // distance:5 prevents conflict with outer DnD context (distance:8) while still feeling responsive
@@ -115,14 +117,16 @@ export const UnitContentList: React.FC<UnitContentListProps> = ({ editorMode, is
     <div className={styles.container}>
       {isLpRoot && (
         <>
-          {roleSkills.length > 0 ? (
-            // With a target role the path must teach exactly the role: one list, each skill marked
+          {requiredSkills.length > 0 ? (
+            // With a target role or picked skills the path must teach exactly those: one list, each marked
             // taught or not taught yet (send for review needs every one taught).
             <div className={styles.skillsCovered}>
               <span className={styles.heading}>{lbl.learningPath.skillsCoveredHeading}</span>
-              <span className={styles.emptyHint}>{lbl.learningPath.roleSkillsCoveredDescription}</span>
+              <span className={styles.emptyHint}>
+                {byRole ? lbl.learningPath.roleSkillsCoveredDescription : lbl.learningPath.pathSkillsCoveredDescription}
+              </span>
               <div className={styles.chips}>
-                {roleSkills.map(s => {
+                {requiredSkills.map(s => {
                   const missing = notTaughtRoleSkills.includes(s);
                   return (
                     <span
@@ -160,7 +164,7 @@ export const UnitContentList: React.FC<UnitContentListProps> = ({ editorMode, is
             </div>
             {priorMissingRoleSkills.length > 0 && (
               <span className={styles.warnHint} role="status">
-                {lbl.learningPath.priorAssessmentMissingRoleSkills.replace('{skills}', priorMissingRoleSkills.map(labelOf).join(', '))}
+                {(byRole ? lbl.learningPath.priorAssessmentMissingRoleSkills : lbl.learningPath.priorAssessmentMissingPathSkills).replace('{skills}', priorMissingRoleSkills.map(labelOf).join(', '))}
               </span>
             )}
           </div>
@@ -204,7 +208,8 @@ export const UnitContentList: React.FC<UnitContentListProps> = ({ editorMode, is
                       item={course}
                       onRemove={handleRemoveCourse}
                       isEditable={isEditable}
-                      notTeachingRole={skillsOutsideRole(courseSkills(course, skillCategory?.code, skillTerms), roleSkills).length > 0}
+                      outsideRequiredSkills={requiredBy && skillsOutsideRole(courseSkills(course, skillCategory?.code, skillTerms), requiredSkills).length > 0
+                        ? requiredBy : undefined}
                     />
                   ))}
                 </div>

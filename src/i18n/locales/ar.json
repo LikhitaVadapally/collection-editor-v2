@@ -112,7 +112,9 @@
     "skills": "المهارات",
     "selectSkills": "اختر المهارات",
     "targetRole": "الدور المستهدف (اختياري)",
-    "noTargetRole": "بدون دور مستهدف"
+    "noTargetRole": "بدون دور مستهدف",
+    "pathSkills": "المهارات التي يُدرّسها هذا المسار",
+    "selectPathSkills": "اختر المهارات"
   },
   "appIconField": {
     "requiredError": "{field} مطلوب",
@@ -585,6 +587,10 @@
     "roleSkillTaughtSuffix": "✓",
     "roleSkillNotTaughtTitle": "لا توجد دورة في هذا المسار تُدرّس هذه المهارة بعد",
     "roleSkillTaughtTitle": "توجد دورة في هذا المسار تُدرّس هذه المهارة",
+    "courseOutsidePathSkillsBadge": "تُدرّس مهارات خارج مهارات هذا المسار",
+    "priorAssessmentMissingPathSkills": "التقييم المسبق لا يختبر مهارات المسار هذه: {skills}",
+    "pathSkillsCoveredDescription": "المهارات المختارة لهذا المسار. يحصل عليها المتعلمون عند إنهاء المسار. يجب أن تُدرَّس كل مهارة منها في دورة قبل إرسال المسار للمراجعة.",
+    "pathSkillsClearedForRoleToast": "تم اختيار دور مستهدف: يُدرّس المسار الآن مهارات الدور، لذلك تم مسح المهارات المختارة.",
     "levelSkillsFromCoursesNote": "مستخرجة من الدورات في هذا المستوى. أضف دورات أو أزلها لتغييرها.",
     "levelSkillsEmpty": "لا توجد مهارات بعد — أضف دورة إلى هذا المستوى.",
     "levelSkillsOutsidePrior": "هذه المهارات لا يقيّمها التقييم القبلي: {skills}. أزل الدورة التي تُدرّسها."

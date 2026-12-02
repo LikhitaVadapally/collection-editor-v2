@@ -112,7 +112,9 @@
     "skills": "Habilidades",
     "selectSkills": "Selecione habilidades",
     "targetRole": "Função-alvo (opcional)",
-    "noTargetRole": "Nenhuma função-alvo"
+    "noTargetRole": "Nenhuma função-alvo",
+    "pathSkills": "Habilidades que esta trilha ensina",
+    "selectPathSkills": "Selecionar habilidades"
   },
   "appIconField": {
     "requiredError": "{field} é obrigatório",
@@ -585,6 +587,10 @@
     "roleSkillTaughtSuffix": "✓",
     "roleSkillNotTaughtTitle": "Nenhum curso desta trilha ensina esta habilidade ainda",
     "roleSkillTaughtTitle": "Um curso desta trilha ensina esta habilidade",
+    "courseOutsidePathSkillsBadge": "Ensina habilidades fora das habilidades desta trilha",
+    "priorAssessmentMissingPathSkills": "A Avaliação prévia não testa estas habilidades da trilha: {skills}",
+    "pathSkillsCoveredDescription": "As habilidades escolhidas para esta trilha. Os alunos as obtêm ao concluir a trilha. Cada uma deve ser ensinada por um curso antes que a trilha possa ser enviada para revisão.",
+    "pathSkillsClearedForRoleToast": "Função-alvo escolhida: a trilha agora ensina as habilidades da função, por isso as habilidades escolhidas foram removidas.",
     "levelSkillsFromCoursesNote": "Obtidas a partir dos cursos deste nível. Adicione ou remova cursos para alterá-las.",
     "levelSkillsEmpty": "Nenhuma habilidade ainda — adicione um curso a este nível.",
     "levelSkillsOutsidePrior": "Estas habilidades não são avaliadas pela Avaliação Prévia: {skills}. Remova o curso que as ensina."

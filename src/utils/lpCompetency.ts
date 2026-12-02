@@ -11,6 +11,15 @@ import { toSkillCodes } from './skillTerms';
 export const COMPETENCY_FRAMEWORK_FIELD = 'competencyFramework';
 export const TARGET_ROLE_FIELD = 'targetRole';
 /**
+ * Skills the author picks for a Learning Path that has no target role — an ad-hoc role: the path
+ * must then teach exactly these. Only the editor reads it; lern credits the path's skill field,
+ * which useSkillsCoveredSync keeps equal to these.
+ */
+export const TARGET_SKILLS_FIELD = 'targetSkills';
+
+/** What a path's required skills come from: its target role, or skills picked by hand. */
+export type RequiredSkillsSource = 'role' | 'skills';
+/**
  * Fallback skill field, for when the skill framework hasn't loaded yet. The real field is the
  * framework's last category code (competencySkillField) — `skill` for some frameworks, `cuisine`
  * for another — which is the field lern credits skills from.
@@ -40,6 +49,16 @@ export function getRootTargetRole(
   treeCache: Record<string, Record<string, unknown>>,
 ): string | undefined {
   return rootValue(root, treeCache, TARGET_ROLE_FIELD);
+}
+
+/** The hand-picked path skills as stored (codes, or legacy names); undefined when none. */
+export function getRootTargetSkills(
+  root: INode | undefined,
+  treeCache: Record<string, Record<string, unknown>>,
+): unknown {
+  if (!root) return undefined;
+  const cached = treeCache[root.id]?.[TARGET_SKILLS_FIELD];
+  return cached !== undefined ? cached : root.metadata?.[TARGET_SKILLS_FIELD];
 }
 
 /**

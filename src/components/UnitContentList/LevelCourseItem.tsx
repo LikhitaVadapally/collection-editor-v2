@@ -3,6 +3,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, BookOpen, Trash2 } from 'lucide-react';
 import type { INode } from '../../types/editor';
+import type { RequiredSkillsSource } from '../../utils/lpCompetency';
 import { useLabels } from '../../hooks/useLabels';
 import styles from './UnitContentList.module.scss';
 
@@ -10,15 +11,18 @@ interface LevelCourseItemProps {
   item: INode;
   onRemove: (id: string) => void;
   isEditable: boolean;
-  /** Target role set and this course teaches a skill outside it — kept, but flagged. */
-  notTeachingRole?: boolean;
+  /**
+   * Set when the path has required skills (a target role's or picked ones) and this course teaches
+   * a skill outside them — kept, but flagged. The value picks the wording.
+   */
+  outsideRequiredSkills?: RequiredSkillsSource;
 }
 
 // A regular course linked to a content Level, shown in the "Courses" card
 // (drag to reorder, menu to remove) — the Level Exam course has its own
 // dedicated row (LevelExamItem) and is filtered out of this list before it
 // reaches here, so it's never shown twice.
-export const LevelCourseItem: React.FC<LevelCourseItemProps> = ({ item, onRemove, isEditable, notTeachingRole = false }) => {
+export const LevelCourseItem: React.FC<LevelCourseItemProps> = ({ item, onRemove, isEditable, outsideRequiredSkills }) => {
   const lbl = useLabels();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -53,8 +57,10 @@ export const LevelCourseItem: React.FC<LevelCourseItemProps> = ({ item, onRemove
       <div className={styles.courseInfo}>
         <span className={styles.courseTitle} title={item.name}>{item.name}</span>
         <span className={styles.courseMeta}>{lbl.learningPath.courseMetaLabel}</span>
-        {notTeachingRole && (
-          <span className={styles.courseFlag} role="status">{lbl.learningPath.courseNotTeachingRoleBadge}</span>
+        {outsideRequiredSkills && (
+          <span className={styles.courseFlag} role="status">
+            {outsideRequiredSkills === 'role' ? lbl.learningPath.courseNotTeachingRoleBadge : lbl.learningPath.courseOutsidePathSkillsBadge}
+          </span>
         )}
       </div>
       {isEditable && (

@@ -11,7 +11,7 @@ import { useChannelData } from '../../hooks/useChannelData';
 import { useUserFullName } from '../../hooks/useUserFullName';
 import { useSkillCategory } from '../../hooks/useSkillCategory';
 import { useCompetencyFrameworks, useCompetencyRoles, useCompetencySkills } from '../../hooks/useCompetencyFrameworks';
-import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD, coursesOutsideRole } from '../../utils/lpCompetency';
+import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD, TARGET_SKILLS_FIELD, coursesOutsideRole } from '../../utils/lpCompetency';
 import { EVALUATION_COURSE_CATEGORY } from '../../utils/lpStructure';
 import { useLabels } from '../../hooks/useLabels';
 import { useFieldPrepare, SECTION_DISPLAY } from './hooks/useFieldPrepare';
@@ -45,6 +45,15 @@ interface SparkMetaFormProps {
 
 const isEmptyValue = (v: unknown): boolean =>
   v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+
+// Read from the store, not the form: the picker isn't rendered while a role is set, so the form
+// may not hold the stored value.
+function hasStoredTargetSkills(nodeId: string): boolean {
+  const { treeCache, getNodeById } = useTreeStore.getState();
+  const cached = treeCache[nodeId]?.[TARGET_SKILLS_FIELD];
+  const stored = cached !== undefined ? cached : getNodeById(nodeId)?.metadata?.[TARGET_SKILLS_FIELD];
+  return Array.isArray(stored) ? stored.length > 0 : !!stored;
+}
 
 export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   nodeMetadata, activeTab, isRoot, isFolder, editorMode,
@@ -95,7 +104,7 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   const effectiveMeta = { ...nodeMetadata, ...cachedEdits };
 
   // Course root: skill framework + skills (adaptCompetencyFields). Learning Path root: skill
-  // framework + optional target role (adaptLpCompetencyFields).
+  // framework + optional target role, or picked skills without one (adaptLpCompetencyFields).
   const primaryCategory = (effectiveMeta.primaryCategory ?? config?.config?.primaryCategory) as string | undefined;
   // Evaluation Courses are tagged too: a learning path filters its Prior/Outcome Assessment and
   // Level Exam picks by skill framework and skills.
@@ -114,8 +123,9 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
   const selectedCompetencyFramework = (isCourseRoot || isLpRoot) && storedCompetencyFramework
     && competencyFrameworks.some(f => f.identifier === storedCompetencyFramework)
     ? storedCompetencyFramework : undefined;
+  // An LP needs the skills too, for its "Skills this path teaches" picker.
   const { skills: competencySkills, skillField: competencySkillField } = useCompetencySkills(
-    isCourseRoot ? selectedCompetencyFramework : undefined,
+    isCourseRoot || isLpRoot ? selectedCompetencyFramework : undefined,
   );
   // The field the current skill framework's tags live in, read when the framework is switched
   // (the old framework's field is the one to clear).
@@ -377,9 +387,11 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
             }
           }
         }
-        // LP: a new skill framework invalidates the target role (a role belongs to one framework).
-        // Level skills need no clearing: they are worked out from the courses under the new field.
+        // LP: a new skill framework invalidates the target role and the picked skills (both belong
+        // to one framework). Level skills need no clearing: they are worked out from the courses
+        // under the new field.
         let clearRole = false;
+        let clearTargetSkills = false;
         // Skills are codes of the skill framework being left behind — meaningless
         // under another one, so clear them with the switch.
         let clearedSkillField: string | undefined;
@@ -387,6 +399,7 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
           && value !== storedCompetencyFrameworkRef.current) {
           clearRole = !!form.getValues('targetRole');
           if (clearRole) form.setValue('targetRole', '', { shouldDirty: true });
+          clearTargetSkills = hasStoredTargetSkills(nodeId);
           // The path's own "Skills covered" lives under the old framework's skill field; the new
           // framework may use another field, so it would otherwise stay behind, stale.
           const oldField = skillCategoryCodeRef.current;
@@ -395,9 +408,16 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
             ? (useTreeStore.getState().treeCache[rootNow.id]?.[oldField] ?? rootNow.metadata?.[oldField])
             : undefined;
           if (oldField && (Array.isArray(rootSkills) ? rootSkills.length > 0 : !!rootSkills)) clearedSkillField = oldField;
-          if (clearRole || clearedSkillField) {
+          if (clearRole || clearTargetSkills || clearedSkillField) {
             toast(lbl.learningPath.skillFrameworkChangedToast, { icon: <Info size={16} />, duration: 5000 });
           }
+        }
+        // LP: a role names the path's skills itself, so skills picked without one are cleared
+        // (the picker hides once a role is set; leaving them stored would resurface them later).
+        if (changedField === 'targetRole' && isRoot && isLearningPath && typeof value === 'string' && value
+          && hasStoredTargetSkills(nodeId)) {
+          clearTargetSkills = true;
+          toast(lbl.learningPath.pathSkillsClearedForRoleToast, { icon: <Info size={16} />, duration: 5000 });
         }
         // LP: changing the target role keeps every linked course; the ones teaching anything
         // outside the new role are flagged (LevelCourseItem), and the author is told how many.
@@ -423,11 +443,12 @@ export const SparkMetaForm: React.FC<SparkMetaFormProps> = ({
         // transformFieldPatch omits UI-only keys (allowECM/setPeriod → null) and
         // maps levels→outcomeDeclaration, instances→{label}.
         const fieldPatch = transformFieldPatch(changedField, value);
-        const patch = fieldPatch && (clearedSkillField || clearRole)
+        const patch = fieldPatch && (clearedSkillField || clearRole || clearTargetSkills)
           ? {
             ...fieldPatch,
             ...(clearedSkillField ? { [clearedSkillField]: [] } : {}),
             ...(clearRole ? { targetRole: '' } : {}),
+            ...(clearTargetSkills ? { [TARGET_SKILLS_FIELD]: [] } : {}),
           }
           : fieldPatch;
         if (patch) {

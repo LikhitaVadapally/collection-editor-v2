@@ -52,8 +52,8 @@ export function useSkillsCoveredSync(): void {
   // Terms (framework data, stable across renders) normalise legacy name tags
   // to codes, so the root mirror is written as codes.
   const skillTerms = skillCategory?.terms;
-  // With a target role the path's skills are the role's (see resolveSkillsCoveredForSync).
-  const { roleSkills } = useLpCompetency();
+  // With a target role or picked skills the path's skills are those (see resolveSkillsCoveredForSync).
+  const { requiredSkills } = useLpCompetency();
 
   // Each content Level stores the skills its courses teach (computeLevelSkills) under the same
   // field, so the saved Level never disagrees with its courses. These writes are derived, not
@@ -68,9 +68,9 @@ export function useSkillsCoveredSync(): void {
   useEffect(() => {
     if (!isLearningPath || !skillCategoryCode) return;
     const root = treeData[0];
-    const toSync = resolveSkillsCoveredForSync(root, skillCategoryCode, treeCache, skillTerms, roleSkills);
+    const toSync = resolveSkillsCoveredForSync(root, skillCategoryCode, treeCache, skillTerms, requiredSkills);
     if (toSync === null) return;
-    // Derived from the Levels and the target role, so silent for the same reason as above.
+    // Derived from the Levels and the target role or picked skills, so silent for the same reason as above.
     updateNode(root!.id, { [skillCategoryCode]: toSync }, [skillCategoryCode], { silent: true });
-  }, [isLearningPath, treeData, treeCache, skillCategoryCode, skillTerms, roleSkills, updateNode]);
+  }, [isLearningPath, treeData, treeCache, skillCategoryCode, skillTerms, requiredSkills, updateNode]);
 }
