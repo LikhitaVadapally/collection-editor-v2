@@ -2,7 +2,7 @@ import type { ICompetencyTagging, IFrameworkDetails, ITerm } from '../../../type
 import type { IEditorProfile } from '../../../types/profile';
 import { resolveSkillCategory } from '../../../hooks/useSkillCategory';
 import { toSkillCodes } from '../../../utils/skillTerms';
-import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD } from '../../../utils/lpCompetency';
+import { COMPETENCY_FRAMEWORK_FIELD, TARGET_ROLE_FIELD, TARGET_SKILLS_FIELD } from '../../../utils/lpCompetency';
 
 // Design labels for the LP root's consumption-policy field — the raw values
 // match the Viewer Service's tracking_policies enum (strict | adaptive |
@@ -41,7 +41,7 @@ export interface PreparedField {
   sourceCategory?: string;
   defaultValue?: unknown;
   currentValue?: unknown;
-  /** The framework's skill category field — values are term codes. */
+  /** A skills multiselect (the framework's skill category field, or an LP's picked skills) — values are term codes. */
   isSkillField?: boolean;
 }
 
@@ -55,7 +55,7 @@ export const SECTION_DISPLAY: Record<string, { title: string; description?: stri
   'Sixth Section':  { title: 'Licensing & Attribution', description: 'Copyright and usage rights information.' },
   'Consumption policy': { title: 'Consumption policy', description: 'How learners move through this path.' },
   'Skills': { title: 'Skills', description: 'The skills learners gain from this course.' },
-  'Path skills': { title: 'Skill framework and role', description: 'The skill framework and, optionally, the role this path prepares learners for.' },
+  'Path skills': { title: 'Path skills', description: 'The skill framework, then either the role this path prepares learners for or the skills it teaches.' },
 };
 
 export interface IFieldConfig extends PreparedField {
@@ -106,6 +106,8 @@ export interface ICompetencyFieldLabels {
   selectSkills: string;
   targetRole: string;
   noTargetRole: string;
+  pathSkills: string;
+  selectPathSkills: string;
 }
 
 const DEFAULT_COMPETENCY_LABELS: ICompetencyFieldLabels = {
@@ -115,6 +117,8 @@ const DEFAULT_COMPETENCY_LABELS: ICompetencyFieldLabels = {
   selectSkills: 'Select skills',
   targetRole: 'Target role (optional)',
   noTargetRole: 'No target role',
+  pathSkills: 'Skills this path teaches',
+  selectPathSkills: 'Select skills',
 };
 
 const REVIEW_MODES = new Set(['review', 'read', 'sourcingreview', 'orgreview']);
@@ -366,10 +370,12 @@ export function adaptCompetencyFields(
 }
 
 /**
- * Learning Path root: "Skill framework" (`competencyFramework`) and an optional "Target role"
- * (`targetRole`, a lern role code) — the two fields lern reads for skill coverage. The role's
- * skills then scope every Level (useSkillScope). Once a skill framework is picked it scopes the
- * Library instead of the Curriculum, so the Curriculum fields stop being required.
+ * Learning Path root: "Skill framework" (`competencyFramework`), an optional "Target role"
+ * (`targetRole`, a lern role code) — the two fields lern reads for skill coverage — and, while no
+ * role is chosen, "Skills this path teaches" (`targetSkills`). A role or picked skills then scope
+ * every Level (useSkillScope); a role already names its skills, so the two never show together.
+ * Once a skill framework is picked it scopes the Library instead of the Curriculum, so the
+ * Curriculum fields stop being required.
  */
 export function adaptLpCompetencyFields(
   fields: PreparedField[],
@@ -381,22 +387,37 @@ export function adaptLpCompetencyFields(
 
   const { field: frameworkField, selected } = skillFrameworkField(competency, meta, ctx, PATH_SKILLS_SECTION);
   const rest = fields
-    .filter(f => f.code !== COMPETENCY_FRAMEWORK_FIELD && f.code !== TARGET_ROLE_FIELD)
+    .filter(f => f.code !== COMPETENCY_FRAMEWORK_FIELD && f.code !== TARGET_ROLE_FIELD && f.code !== TARGET_SKILLS_FIELD)
     .map(f => (selected && f.section === CURRICULUM_SECTION ? { ...f, required: false } : f));
-  const roles = competency.roles ?? [];
-  if (!selected || roles.length === 0) return [...rest, frameworkField];
+  if (!selected) return [...rest, frameworkField];
 
   const labels = ctx.competencyLabels ?? DEFAULT_COMPETENCY_LABELS;
+  const roles = competency.roles ?? [];
   const storedRole = typeof meta[TARGET_ROLE_FIELD] === 'string' ? (meta[TARGET_ROLE_FIELD] as string) : '';
-  const roleField: PreparedField = {
+  const roleField: PreparedField | undefined = roles.length > 0 ? {
     code: TARGET_ROLE_FIELD, label: labels.targetRole, inputType: 'select',
     editable: computeEditable(TARGET_ROLE_FIELD, true, ctx), tab: 'details', section: PATH_SKILLS_SECTION,
     placeholder: labels.noTargetRole,
     // The role is optional, and a select can't otherwise be cleared.
     options: [{ label: labels.noTargetRole, value: '' }, ...roles],
     currentValue: storedRole && roles.some(r => r.value === storedRole) ? storedRole : undefined,
-  };
-  return [...rest, frameworkField, roleField];
+  } : undefined;
+
+  // Any stored role hides the picker, even one not (yet) among the loaded roles: useLpCompetency
+  // lets a stored role win, so picked skills shown beside it would be ignored.
+  const skills = competency.skills ?? [];
+  const skillsField: PreparedField | undefined = !storedRole && skills.length > 0 ? {
+    code: TARGET_SKILLS_FIELD, label: labels.pathSkills, inputType: 'multiselect',
+    editable: computeEditable(TARGET_SKILLS_FIELD, true, ctx), tab: 'details', section: PATH_SKILLS_SECTION,
+    placeholder: labels.selectPathSkills,
+    // Only the framework's skills: a code it no longer has is dropped, as useLpCompetency ignores it.
+    options: skills.map(sk => ({ label: sk.name, value: sk.code })),
+    isSkillField: true,
+    currentValue: toSkillCodes(meta[TARGET_SKILLS_FIELD], competency.skills)
+      .filter(code => skills.some(sk => sk.code === code)),
+  } : undefined;
+
+  return [...rest, frameworkField, ...(roleField ? [roleField] : []), ...(skillsField ? [skillsField] : [])];
 }
 
 function withStoredCodes(

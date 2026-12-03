@@ -151,9 +151,9 @@ const ConfirmReviewModal: React.FC<ConfirmReviewModalProps> = ({ onConfirm, onCa
   const treeCache = useTreeStore((s) => s.treeCache);
   const skillCategory = useSkillCategory();
   const { scope } = useSkillScope();
-  const { roleSkills } = useLpCompetency();
+  const { requiredSkills, requiredBy } = useLpCompetency();
   const lpIssues = isLearningPath
-    ? validateLearningPathStructure(root, skillCategory?.code, scope, treeCache, skillCategory?.terms, roleSkills)
+    ? validateLearningPathStructure(root, skillCategory?.code, scope, treeCache, skillCategory?.terms, requiredSkills, requiredBy)
     : [];
   const hasBlockingIssues = lpIssues.length > 0;
 

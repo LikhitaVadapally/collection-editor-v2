@@ -59,6 +59,11 @@ describe('resolveSkillScope', () => {
       .toEqual({ scope: [], source: 'manual' });
   });
 
+  it('uses skills picked for the path over the prior assessment, marked as such', () => {
+    expect(resolveSkillScope(rootWithPrior(['Java']), skillCategory, {}, ['python', 'sql'], 'skills'))
+      .toEqual({ scope: ['python', 'sql'], source: 'skills' });
+  });
+
   it("prefers the treeCache's uncommitted edit over the course's loaded metadata", () => {
     const root = rootWithPrior(['Python programming']);
     const priorCourseId = root.children![0].children![0].id;

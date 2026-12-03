@@ -4,7 +4,9 @@ import type { ITerm } from '../types/framework';
 import { skillLabel, toSkillCodes } from './skillTerms';
 // lpCompetency imports isAssessmentLevel from here; the cycle is safe because both sides only
 // call each other's functions at run time, never at module load.
-import { courseSkills, coursesOutsideRole, roleSkillsNotTaught, skillsOutsideRole } from './lpCompetency';
+import {
+  courseSkills, coursesOutsideRole, roleSkillsNotTaught, skillsOutsideRole, type RequiredSkillsSource,
+} from './lpCompetency';
 
 export const EVALUATION_COURSE_CATEGORY = 'Evaluation Course';
 
@@ -351,12 +353,12 @@ export function resolveSkillsCoveredForSync(
   skillCategoryCode: string | undefined,
   treeCache: Record<string, Record<string, unknown>>,
   skillTerms: ITerm[] = [],
-  roleSkills: string[] = [],
+  requiredSkills: string[] = [],
 ): string[] | null {
   if (!root || !skillCategoryCode) return null;
-  // With a target role the path teaches exactly the role (send for review enforces it), so the
-  // path's own skills — what lern credits on completion — are the role's skills.
-  const covered = roleSkills.length ? [...roleSkills] : computeSkillsCovered(root, skillCategoryCode, skillTerms);
+  // With a target role or picked skills the path teaches exactly those (send for review enforces
+  // it), so the path's own skills — what lern credits on completion — are those skills.
+  const covered = requiredSkills.length ? [...requiredSkills] : computeSkillsCovered(root, skillCategoryCode, skillTerms);
   const stored = (treeCache[root.id]?.[skillCategoryCode] ?? root.metadata?.[skillCategoryCode]) as
     string[] | string | undefined;
   const storedArray = toStringArray(stored);
@@ -420,9 +422,9 @@ export const REQUIRES_PRIOR_POLICIES = new Set(['adaptive']);
  * linked course carries a skill tag; no duplicate course across the path.
  * `skillScope` empty means "no scope constraint yet" (matches
  * useSkillScope's manual-fallback catalog, not an empty scope).
- * With a target role (`roleSkills` non-empty) the path must teach every one
- * of the role's skills, and only those: each role skill is taught by some
- * regular course, and no regular course teaches a skill outside the role.
+ * With required skills (a target role's, or ones picked for the path) the
+ * path must teach every one of them, and only those: each is taught by some
+ * regular course, and no regular course teaches a skill outside them.
  */
 export function validateLearningPathStructure(
   root: INode | undefined,
@@ -430,7 +432,8 @@ export function validateLearningPathStructure(
   skillScope: string[],
   treeCache: Record<string, Record<string, unknown>> = {},
   skillTerms: ITerm[] = [],
-  roleSkills: string[] = [],
+  requiredSkills: string[] = [],
+  requiredBy: RequiredSkillsSource = 'role',
 ): LpValidationIssue[] {
   const labels = (codes: string[]) => codes.map((c) => skillLabel(c, skillTerms)).join(', ');
   const issues: LpValidationIssue[] = [];
@@ -491,9 +494,9 @@ export function validateLearningPathStructure(
     if (isEmpty) {
       issues.push({ code: 'emptyLevel', nodeId: lvl.id, message: `"${lvl.name}" has no courses yet.` });
     }
-    // A Level's skills come from its courses (computeLevelSkills). Without a role they must stay
-    // within the Prior Assessment's skills; with one, courseOutsideRole below covers it.
-    if (!roleSkills.length && skillScope.length > 0) {
+    // A Level's skills come from its courses (computeLevelSkills). Without required skills they
+    // must stay within the Prior Assessment's; with them, courseOutsideRole below covers it.
+    if (!requiredSkills.length && skillScope.length > 0) {
       const outOfScope = computeLevelSkills(lvl, skillCategoryCode, skillTerms).filter((s) => !skillScope.includes(s));
       if (outOfScope.length > 0) {
         issues.push({
@@ -511,19 +514,21 @@ export function validateLearningPathStructure(
     }
   }
 
-  if (roleSkills.length > 0) {
-    for (const course of coursesOutsideRole(root, roleSkills, skillCategoryCode, skillTerms)) {
-      const outside = skillsOutsideRole(courseSkills(course, skillCategoryCode, skillTerms), roleSkills);
+  if (requiredSkills.length > 0) {
+    // Issue codes stay role-named for callers keyed on them; only the wording follows the source.
+    const byRole = requiredBy === 'role';
+    for (const course of coursesOutsideRole(root, requiredSkills, skillCategoryCode, skillTerms)) {
+      const outside = skillsOutsideRole(courseSkills(course, skillCategoryCode, skillTerms), requiredSkills);
       issues.push({
         code: 'courseOutsideRole', nodeId: course.id,
-        message: `"${course.name}" teaches skills outside the target role: ${labels(outside)}. Remove it from the path.`,
+        message: `"${course.name}" teaches skills outside ${byRole ? 'the target role' : "this path's skills"}: ${labels(outside)}. Remove it from the path.`,
       });
     }
-    const notTaught = roleSkillsNotTaught(root, roleSkills, skillCategoryCode, skillTerms);
+    const notTaught = roleSkillsNotTaught(root, requiredSkills, skillCategoryCode, skillTerms);
     if (notTaught.length > 0) {
       issues.push({
         code: 'roleSkillsNotTaught',
-        message: `This path must teach every skill of the target role. Not taught yet: ${labels(notTaught)}.`,
+        message: `This path must teach every skill ${byRole ? 'of the target role' : 'picked for it'}. Not taught yet: ${labels(notTaught)}.`,
       });
     }
   }

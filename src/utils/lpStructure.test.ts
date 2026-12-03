@@ -630,6 +630,24 @@ describe('validateLearningPathStructure', () => {
     });
   });
 
+  // Skills picked for a path without a role are held to the same rules, worded for the path.
+  describe('with skills picked for the path', () => {
+    it('applies the role rules, naming the path rather than a role', () => {
+      const root = validPath();
+      root.children![1]!.children!.push(course('c2', { name: 'Extra', metadata: { skill: ['Java', 'Kotlin'] } }));
+      const issues = validateLearningPathStructure(root, 'skill', ['Java', 'Docker'], {}, [], ['Java', 'Docker'], 'skills')
+        .filter(i => i.code.startsWith('role') || i.code === 'courseOutsideRole');
+      expect(issues.map(i => i.code).sort()).toEqual(['courseOutsideRole', 'roleSkillsNotTaught']);
+      issues.forEach(i => expect(i.message).not.toContain('target role'));
+      expect(issues.find(i => i.code === 'roleSkillsNotTaught')!.message).toContain('picked for it');
+    });
+
+    it("skips the Prior Assessment scope check, as with a role", () => {
+      const issues = validateLearningPathStructure(validPath(), 'skill', ['Java'], {}, [], ['Java'], 'skills');
+      expect(issues.map(i => i.code)).not.toContain('levelSkillsOutOfScope');
+    });
+  });
+
   it('flags a missing policy', () => {
     const root = validPath();
     delete root.metadata!['policy'];
