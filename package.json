@@ -1,6 +1,6 @@
 {
   "name": "@project-sunbird/collection-editor-react",
-  "version": "1.0.16-alpha",
+  "version": "1.0.17-alpha",
   "private": false,
   "type": "module",
   "main": "dist/index.cjs",
