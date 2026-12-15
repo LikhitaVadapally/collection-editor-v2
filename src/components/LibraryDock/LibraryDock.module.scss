@@ -25,6 +25,30 @@
   white-space: nowrap;
 }
 
+// Armed-target state (a Prior/Outcome/Level Exam slot is waiting for a pick)
+// — a visible, clickable chip instead of plain text, since it changes what
+// clicking "Add" on any card actually does. The whole chip is the dismiss
+// (click again to unarm, same toggle as the source row) rather than a
+// separate nested X button.
+.libraryTargetChip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 10px;
+  border: none;
+  border-radius: var(--sbx-r-pill);
+  background: var(--sbx-primary-light);
+  color: var(--sbx-primary);
+  min-width: 0;
+  flex-shrink: 1;
+  cursor: pointer;
+  transition: background 0.15s;
+
+  &:hover {
+    background: color-mix(in srgb, var(--sbx-primary) 20%, var(--sbx-primary-light));
+  }
+}
+
 .headerLeft {
   display: flex;
   align-items: center;
@@ -101,7 +125,7 @@
   height: 32px;
   border: 1.5px solid var(--sbx-gray-200);
   border-radius: var(--sbx-r-btn);
-  background: var(--sbx-white);
+  background: white;
   color: var(--sbx-gray-600);
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
@@ -127,7 +151,7 @@
   padding: 0 4px;
   border-radius: 8px;
   background: var(--sbx-primary);
-  color: var(--sbx-white);
+  color: white;
   font-size: 10px;
   font-weight: 700;
   display: flex;
@@ -164,7 +188,7 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  background: var(--sbx-white);
+  background: white;
 }
 
 .cardList {
@@ -296,4 +320,66 @@
     background: var(--sbx-gray-100);
     color: var(--sbx-gray-700);
   }
+}
+
+
+
+
+// Course: nudge to pick skills, above the list.
+.courseHint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border-radius: var(--sbx-r-btn);
+  background: var(--sbx-primary-light, #fdf1ec);
+  color: var(--sbx-text-secondary, #595959);
+  font-size: 12px;
+  line-height: 1.4;
+
+  svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+}
+
+// Course with skills: heading over the content that teaches them.
+.sectionHeading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sbx-text-secondary, #595959);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: 2px 0 4px;
+}
+
+// Course with skills: the rest, collapsed.
+.otherContent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sbx-border, #e5e5e5);
+}
+
+.otherContentToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  color: var(--sbx-text-secondary, #595959);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--sbx-font);
+  cursor: pointer;
+  text-align: left;
+}
+
+.otherContentHint {
+  font-size: 12px;
+  color: var(--sbx-text-tertiary, #8c8c8c);
 }

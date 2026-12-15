@@ -52,12 +52,12 @@
 }
 
 // ── Skill picker / Skills covered (Learning Path profile) ─────
-.skillPicker, .skillsCovered {
+.skillsCovered {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-bottom: 12px;
-  background: var(--sbx-white);
+  background: white;
   padding: 24px;
   border: 1px solid var(--sbx-gray-100);
   border-radius: var(--sbx-r-md);
@@ -80,165 +80,6 @@
   color: var(--sbx-gray-700);
 }
 
-.skillWarning {
-  font-size: 12px;
-  color: var(--sbx-danger, #dc2626);
-}
-
-// ── Selected skills — removable pills above the search box ────────────────
-.selectedSkills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.skillPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 13px;
-  border-radius: var(--sbx-r-pill);
-  background: var(--sbx-primary);
-  color: var(--sbx-white);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.skillPillFlagged {
-  background: var(--sbx-danger, #dc2626);
-}
-
-// Selected but no course under this Level is tagged with it yet — a
-// separate condition from out-of-scope (skillPillFlagged above); a skill
-// can carry both modifiers at once.
-.skillPillUncovered {
-  background: var(--sbx-warning);
-  color: var(--sbx-gray-900, #111827);
-}
-
-.skillPillRemove {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: none;
-  padding: 0;
-  color: inherit;
-  opacity: 0.85;
-  cursor: pointer;
-
-  &:hover {
-    opacity: 1;
-  }
-}
-
-// ── Search box + checkbox dropdown for adding skills ───────────────────────
-.skillSearchBox {
-  position: relative;
-  max-width: 320px;
-}
-
-.skillSearchWrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 12px;
-  border: 1.5px solid var(--sbx-gray-200);
-  border-radius: var(--sbx-r-md);
-  cursor: text;
-  transition: border-color 0.15s;
-
-  &:focus-within {
-    border-color: var(--sbx-primary);
-  }
-}
-
-.searchIcon {
-  flex-shrink: 0;
-  color: var(--sbx-gray-400);
-}
-
-.skillSearchInput {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: none;
-  font-size: 13px;
-  font-family: var(--sbx-font);
-
-  &::placeholder {
-    color: var(--sbx-gray-400);
-  }
-}
-
-.skillDropdown {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 8;
-  max-height: 240px;
-  overflow-y: auto;
-  background: var(--sbx-white);
-  border: 1px solid var(--sbx-gray-200);
-  border-radius: var(--sbx-r-md);
-  box-shadow: var(--sbx-shadow-3);
-}
-
-.skillOption {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 11px 14px;
-  border: none;
-  background: none;
-  font-family: inherit;
-  font-size: 13.5px;
-  color: var(--sbx-charcoal);
-  text-align: left;
-  cursor: pointer;
-  border-bottom: 1px solid var(--sbx-gray-50);
-
-  &:last-child {
-    border-bottom: none;
-  }
-
-  &:hover {
-    background: var(--sbx-gray-50);
-  }
-}
-
-.skillCheckbox {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  border: 1.5px solid var(--sbx-gray-300);
-  color: var(--sbx-white);
-}
-
-.skillCheckboxChecked {
-  background: var(--sbx-primary);
-  border-color: var(--sbx-primary);
-}
-
-.skillDropdownEmpty {
-  padding: 12px 14px;
-  font-size: 12.5px;
-  color: var(--sbx-gray-400);
-}
-
-.skillPickerNote {
-  font-size: 11px;
-  color: var(--sbx-gray-400);
-}
-
 .emptyHint {
   font-size: 12px;
   color: var(--sbx-gray-400);
@@ -258,7 +99,7 @@
   flex-direction: column;
   gap: 8px;
   padding-bottom: 12px;
-  background-color: var(--sbx-white);
+  background-color: white;
   padding: 24px;
   border: 1px solid var(--sbx-gray-100);
   border-radius: var(--sbx-r-md);
@@ -280,7 +121,7 @@
   // not a neutral gray card — this row represents a *confirmed* linked
   // question-set-only course, not a generic content row.
   border: 1px solid var(--sbx-primary-hover);
-  background: color-mix(in srgb, var(--sbx-primary) 6%, var(--sbx-white));
+  background: color-mix(in srgb, var(--sbx-primary) 6%, white);
   border-radius: 12px;
   cursor: pointer;
 }
@@ -293,7 +134,7 @@
   height: 34px;
   border-radius: 9px;
   background: var(--sbx-primary);
-  color: var(--sbx-white);
+  color: white;
   flex-shrink: 0;
 }
 
@@ -318,6 +159,94 @@
   color: var(--sbx-gray-500);
 }
 
+// ── Courses card (Learning Path content Level) ────────────────
+.coursesCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background-color: white;
+  padding: 24px;
+  border: 1px solid var(--sbx-gray-100);
+  border-radius: var(--sbx-r-md);
+  box-shadow: var(--sbx-shadow-1);
+}
+
+.coursesCardTitle {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--sbx-obsidian);
+}
+
+.coursesCardDescription {
+  margin: 0;
+  font-size: 13px;
+  color: var(--sbx-gray-500);
+  line-height: 1.5;
+}
+
+.coursesList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.courseRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--sbx-gray-100);
+  border-radius: 12px;
+  background: white;
+}
+
+.courseDragHandle {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+  color: var(--sbx-gray-300);
+  cursor: grab;
+  flex-shrink: 0;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.courseIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--sbx-primary);
+  color: white;
+  flex-shrink: 0;
+}
+
+.courseInfo {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.courseTitle {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sbx-obsidian);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courseMeta {
+  font-size: 12px;
+  color: var(--sbx-gray-500);
+}
+
 .addRowIcon {
   display: flex;
   align-items: center;
@@ -338,7 +267,7 @@
   font-weight: 500;
   color: var(--sbx-primary);
   border: 1px solid var(--sbx-primary);
-  background: color-mix(in srgb, var(--sbx-primary) 12%, var(--sbx-white));
+  background: color-mix(in srgb, var(--sbx-primary) 12%, white);
 }
 
 .menuWrap {
@@ -365,7 +294,7 @@
   right: 0;
   top: 100%;
   z-index: 100;
-  background: var(--sbx-white);
+  background: white;
   border: 1px solid var(--sbx-gray-200);
   border-radius: var(--sbx-r-md);
   box-shadow: var(--sbx-shadow-3);
@@ -417,6 +346,16 @@
   }
 }
 
+// Persistent version of .addRow's own :hover treatment — applied while this
+// row's slot/exam target is the one currently armed in the Library dock, so
+// the "add mode" you're in stays visible even after the mouse moves away
+// (previously indistinguishable from the unfilled, unarmed state).
+.addRowActive {
+  border-color: var(--sbx-primary);
+  color: var(--sbx-primary);
+  background: var(--sbx-primary-light);
+}
+
 // Learning Path only — AssessmentSlotItem's unfilled Prior/Outcome Assessment
 // row (design: larger padding/gap, gray-200 border, 12px radius). The plain
 // .addRow above (Collection's generic "Add content" button, and LP Levels'
@@ -444,5 +383,27 @@
   font-weight: 500;
   color: var(--sbx-error);
   border: 1px solid var(--sbx-error);
-  background: color-mix(in srgb, var(--sbx-error) 12%, var(--sbx-white));
+  background: color-mix(in srgb, var(--sbx-error) 12%, white);
+}
+
+.chipWarn {
+  background: var(--sbx-warning-bg, #fff7e6);
+  color: var(--sbx-warning-text, #ad6800);
+}
+
+.warnHint {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--sbx-warning-text, #ad6800);
+}
+
+.courseFlag {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--sbx-warning-bg, #fff7e6);
+  color: var(--sbx-warning-text, #ad6800);
 }
