@@ -20,10 +20,10 @@ const LearningPathChecklist: React.FC<{ objectType: string; onConfirm: () => voi
   const treeCache = useTreeStore((s) => s.treeCache);
   const skillCategory = useSkillCategory();
   const { scope } = useSkillScope();
-  const { requiredSkills, requiredBy } = useLpCompetency();
+  const { requiredSkills, requiredBy, frameworkId: skillFrameworkId } = useLpCompetency();
   const [asyncIssues, setAsyncIssues] = useState<LpValidationIssue[] | null>(null);
 
-  const structuralIssues = validateLearningPathStructure(root, skillCategory?.code, scope, treeCache, skillCategory?.terms, requiredSkills, requiredBy);
+  const structuralIssues = validateLearningPathStructure(root, skillCategory?.code, scope, treeCache, skillCategory?.terms, requiredSkills, requiredBy, skillFrameworkId);
 
   useEffect(() => {
     let cancelled = false;

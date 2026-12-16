@@ -37,7 +37,7 @@ export function useToolbarActions(save: () => Promise<void>) {
   const selectNode = useTreeStore((s) => s.selectNode);
   const skillCategory = useSkillCategory();
   const { scope: skillScope } = useSkillScope();
-  const { requiredSkills, requiredBy } = useLpCompetency();
+  const { requiredSkills, requiredBy, frameworkId: skillFrameworkId } = useLpCompetency();
 
   // Same framework resolution as SparkMetaForm (react-query dedupes the read),
   // so required-field validation sees the same adapted field set the form
@@ -97,11 +97,11 @@ export function useToolbarActions(save: () => Promise<void>) {
    */
   const checkLpStructure = useCallback((): boolean => {
     if (editorProfile.key !== 'learningPath') return true;
-    const issues = validateLearningPathStructure(treeData[0], skillCategory?.code, skillScope, treeCache, skillCategory?.terms, requiredSkills, requiredBy);
+    const issues = validateLearningPathStructure(treeData[0], skillCategory?.code, skillScope, treeCache, skillCategory?.terms, requiredSkills, requiredBy, skillFrameworkId);
     if (issues.length === 0) return true;
     toast.error(issues[0].message);
     return false;
-  }, [editorProfile.key, treeData, treeCache, skillCategory, skillScope, requiredSkills, requiredBy]);
+  }, [editorProfile.key, treeData, treeCache, skillCategory, skillScope, requiredSkills, requiredBy, skillFrameworkId]);
 
   const runAction = useCallback(
     async (action: ToolbarAction, data?: unknown): Promise<boolean> => {

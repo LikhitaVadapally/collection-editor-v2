@@ -667,11 +667,19 @@ describe('validateLearningPathStructure', () => {
     const adaptive = { ...noPrior, metadata: { policy: 'adaptive' } };
     expect(validateLearningPathStructure(adaptive, 'skill', []).map(i => i.code)).toContain('priorAssessmentRequired');
 
-    // priorLearning can skip on external evidence (a verified certificate or
-    // prior course) "not the assessment alone" — the Prior Assessment stays
-    // optional here, unlike adaptive which skips solely on its score.
+    // priorLearning skips only courses completed before joining — the Prior Assessment stays
+    // optional here, unlike adaptive which skips solely on it.
     const priorLearning = { ...noPrior, metadata: { policy: 'priorLearning' } };
     expect(validateLearningPathStructure(priorLearning, 'skill', []).map(i => i.code)).not.toContain('priorAssessmentRequired');
+  });
+
+  it('requires a usable skill framework only for adaptive', () => {
+    const codes = (policy: string, fw?: string) =>
+      validateLearningPathStructure(validPath(policy), 'skill', [], {}, [], [], 'role', fw).map(i => i.code);
+    expect(codes('adaptive')).toEqual(['skillFrameworkRequired']);
+    expect(codes('adaptive', 'culinary_test')).toEqual([]);
+    expect(codes('strict')).toEqual([]);
+    expect(codes('priorLearning')).toEqual([]);
   });
 
   it("sees an unsaved policy change from treeCache, not just root.metadata — updateNode's flat patch lands there before a save mirrors it into metadata", () => {

@@ -404,10 +404,9 @@ export interface LpValidationIssue {
 // the publish gate here AND the delete-confirmation guard in
 // useAssessmentSlots.ts — shares one definition rather than two policy
 // lists that can drift out of sync. adaptive skips solely on the Prior
-// Assessment score, so it must have one. priorLearning skips can instead
-// draw on external evidence (a verified certificate or prior course) "not
-// the assessment alone" (policyPriorLearningDescription) — the Prior
-// Assessment is optional there, not required. strict never skips. Values
+// Assessment score, so it must have one. priorLearning skips only the
+// courses completed before joining the path, whatever the assessment says —
+// the Prior Assessment is optional there, not required. strict never skips. Values
 // match the Viewer Service's tracking_policies enum (strict | adaptive |
 // priorLearning), not this editor's own casing convention.
 export const REQUIRES_PRIOR_POLICIES = new Set(['adaptive']);
@@ -425,6 +424,9 @@ export const REQUIRES_PRIOR_POLICIES = new Set(['adaptive']);
  * With required skills (a target role's, or ones picked for the path) the
  * path must teach every one of them, and only those: each is taught by some
  * regular course, and no regular course teaches a skill outside them.
+ * `skillFrameworkId` is the path's skill framework once it has loaded as one
+ * (useLpCompetency): a stored default like `NCF` isn't one. The adaptive policy
+ * needs it, or the path stops after the Prior Assessment.
  */
 export function validateLearningPathStructure(
   root: INode | undefined,
@@ -434,6 +436,7 @@ export function validateLearningPathStructure(
   skillTerms: ITerm[] = [],
   requiredSkills: string[] = [],
   requiredBy: RequiredSkillsSource = 'role',
+  skillFrameworkId?: string,
 ): LpValidationIssue[] {
   const labels = (codes: string[]) => codes.map((c) => skillLabel(c, skillTerms)).join(', ');
   const issues: LpValidationIssue[] = [];
@@ -456,6 +459,9 @@ export function validateLearningPathStructure(
 
   if (!preFilled && policy && REQUIRES_PRIOR_POLICIES.has(policy)) {
     issues.push({ code: 'priorAssessmentRequired', message: 'A Prior Assessment is required for the Adaptive policy.' });
+  }
+  if (policy === 'adaptive' && !skillFrameworkId) {
+    issues.push({ code: 'skillFrameworkRequired', message: 'A skill framework is required for the Adaptive policy. Choose one for this path.' });
   }
   // Outcome Assessment is no longer mandatory (as of this change) — an empty
   // post slot doesn't block publish/send-for-review. slotNotPure below still
