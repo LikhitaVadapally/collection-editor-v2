@@ -3,11 +3,12 @@ import { useEditorStore } from '../store/editor.store';
 import { useTreeStore } from '../store/tree.store';
 import { useCompetencySkills } from './useCompetencyFrameworks';
 import { courseSkills, getRootCompetencyFramework } from '../utils/lpCompetency';
+import { EVALUATION_COURSE_CATEGORY } from '../utils/lpStructure';
 import type { INode } from '../types/editor';
 import type { ITerm } from '../types/framework';
 
 export interface ICourseCompetency {
-  /** The tree being edited is a Course (not a Learning Path, Evaluation Course or other collection). */
+  /** The tree being edited is a Course or Evaluation Course (not a Learning Path or other collection). */
   isCourse: boolean;
   /** The course's skill framework, once it has read as one (a stored `NCF` never does). */
   frameworkId: string | undefined;
@@ -35,17 +36,17 @@ function effectiveRootMeta(
 }
 
 /**
- * Whether the tree being edited is a Course — not a Learning Path, an Evaluation Course or any
- * other collection. Only a Course narrows its Library to the content that teaches its skills.
+ * Whether the tree being edited is a Course or an Evaluation Course — not a Learning Path or any
+ * other collection. Only these narrow their Library to the content that matches their skills.
  */
-export function isPlainCourseRoot(
+export function isCourseRoot(
   profileKey: string,
   rootMeta: Record<string, unknown>,
   configPrimaryCategory: string | undefined,
 ): boolean {
   if (profileKey === 'learningPath') return false;
   const primaryCategory = (rootMeta.primaryCategory ?? configPrimaryCategory) as string | undefined;
-  return primaryCategory === 'Course';
+  return primaryCategory === 'Course' || primaryCategory === EVALUATION_COURSE_CATEGORY;
 }
 
 /**
@@ -64,7 +65,7 @@ export function resolveCourseCompetency(
   return { isCourse: true, frameworkId, skillField, skills, terms, ready: skills.length > 0 };
 }
 
-/** Course skill framework + chosen skills. Inert (all empty, not ready) for anything but a Course. */
+/** Course skill framework + chosen skills. Inert (all empty, not ready) for anything but a Course or Evaluation Course. */
 export function useCourseCompetency(): ICourseCompetency {
   const profileKey = useEditorStore((s) => s.editorProfile.key);
   const configPrimaryCategory = useEditorStore(
@@ -73,7 +74,7 @@ export function useCourseCompetency(): ICourseCompetency {
   const root = useTreeStore((s) => s.treeData[0]);
   const treeCache = useTreeStore((s) => s.treeCache);
   const rootMeta = useMemo(() => effectiveRootMeta(root, treeCache), [root, treeCache]);
-  const isCourse = isPlainCourseRoot(profileKey, rootMeta, configPrimaryCategory);
+  const isCourse = isCourseRoot(profileKey, rootMeta, configPrimaryCategory);
   const stored = isCourse ? getRootCompetencyFramework(root, treeCache) : undefined;
 
   const { usableFrameworkId, skillField, terms } = useCompetencySkills(stored);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isPlainCourseRoot, resolveCourseCompetency } from './useCourseCompetency';
+import { isCourseRoot, resolveCourseCompetency } from './useCourseCompetency';
 
 const terms = [
   { identifier: 'cuisine-french', code: 'cuisine-french', name: 'French Cuisine' },
@@ -7,16 +7,20 @@ const terms = [
 ];
 const loaded = { usableFrameworkId: 'culinary_test', skillField: 'cuisine', terms };
 
-describe('isPlainCourseRoot', () => {
+describe('isCourseRoot', () => {
   it('is a Course by the root primaryCategory, else the editor config', () => {
-    expect(isPlainCourseRoot('collection', { primaryCategory: 'Course' }, undefined)).toBe(true);
-    expect(isPlainCourseRoot('collection', {}, 'Course')).toBe(true);
+    expect(isCourseRoot('collection', { primaryCategory: 'Course' }, undefined)).toBe(true);
+    expect(isCourseRoot('collection', {}, 'Course')).toBe(true);
   });
 
-  it('is not a Course for a Learning Path, an Evaluation Course or another collection', () => {
-    expect(isPlainCourseRoot('learningPath', { primaryCategory: 'Course' }, 'Course')).toBe(false);
-    expect(isPlainCourseRoot('collection', { primaryCategory: 'Evaluation Course' }, undefined)).toBe(false);
-    expect(isPlainCourseRoot('collection', { primaryCategory: 'Digital Textbook' }, undefined)).toBe(false);
+  it('includes an Evaluation Course, so its Library is narrowed to its skills too', () => {
+    expect(isCourseRoot('evaluationCourse', { primaryCategory: 'Evaluation Course' }, undefined)).toBe(true);
+    expect(isCourseRoot('evaluationCourse', {}, 'Evaluation Course')).toBe(true);
+  });
+
+  it('is not a Course for a Learning Path or another collection', () => {
+    expect(isCourseRoot('learningPath', { primaryCategory: 'Course' }, 'Course')).toBe(false);
+    expect(isCourseRoot('collection', { primaryCategory: 'Digital Textbook' }, undefined)).toBe(false);
   });
 });
 
